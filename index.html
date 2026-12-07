@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#020309">
+<title>Nematone</title>
+<meta name="description" content="A plate of worms that sequences itself: C. elegans, its predator, and the music their nervous systems make.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="dish" aria-label="A petri dish of simulated nematodes"></canvas>
+
+<header id="top">
+  <div class="brand">Nematone</div>
+  <div id="counts"></div>
+</header>
+<div id="line" aria-live="polite"></div>
+
+<div id="focus" hidden>
+  <canvas id="focus-cv"></canvas>
+  <div class="focus-meta">
+    <div id="focus-text"></div>
+    <button id="focus-close" type="button">Release</button>
+  </div>
+</div>
+
+<nav id="dock" hidden>
+  <button type="button" data-act="worm">+ Worm</button>
+  <button type="button" data-act="hunter">+ Hunter</button>
+  <button type="button" data-act="fungus">+ Fungus</button>
+  <button type="button" data-act="pause" id="btn-pause">Pause</button>
+  <button type="button" data-act="workshop" class="strong">Workshop</button>
+</nav>
+
+<!-- guided start -->
+<section id="intro">
+  <div class="card">
+    <div class="step-count" id="step-count">Step 1 of 4</div>
+
+    <div class="step" data-step="0">
+      <h1>Seed the plate</h1>
+      <p>Each worm is one voice. Its crawl is the bass, its senses are the percussion, and its place in the chord shifts every time it turns.</p>
+      <div class="opts" data-key="worms">
+        <button type="button" data-val="3"><b>Trio</b><span>Three worms. You can hear each animal.</span></button>
+        <button type="button" data-val="6"><b>Sextet</b><span>Six worms. A small ensemble.</span></button>
+        <button type="button" data-val="10"><b>Colony</b><span>Ten worms. Dense and busy.</span></button>
+      </div>
+    </div>
+
+    <div class="step" data-step="1" hidden>
+      <h1>Release the hunters</h1>
+      <p><i>Pristionchus</i> bites adults off the food and eats larvae. Every bite throws a worm into reverse, and its note into tension.</p>
+      <div class="opts" data-key="preds">
+        <button type="button" data-val="0"><b>None</b><span>A peaceful plate.</span></button>
+        <button type="button" data-val="1"><b>One</b><span>A lone hunter. Trouble now and then.</span></button>
+        <button type="button" data-val="3"><b>Three</b><span>A pack. Nobody rests for long.</span></button>
+      </div>
+    </div>
+
+    <div class="step" data-step="2" hidden>
+      <h1>Pick the weather</h1>
+      <p>The scale every voice is tuned to. Each food lawn then gets its own chord inside it.</p>
+      <div class="opts two" data-key="mood" id="mood-opts"></div>
+    </div>
+
+    <div class="step" data-step="3" hidden>
+      <h1>Listen</h1>
+      <p><b>Tap a worm</b> to follow it and hear it up close.<br><b>Tap bare agar</b> to drop food. Worms carry a lawn's chord with them when they leave.</p>
+      <p class="quiet">Headphones help: each voice sits where its worm is on the plate. The strip along the bottom is the score being written.</p>
+    </div>
+
+    <div class="nav">
+      <button type="button" id="back" class="ghost">Back</button>
+      <button type="button" id="next" class="primary">Next</button>
+    </div>
+  </div>
+</section>
+
+<!-- advanced workshop -->
+<aside id="workshop" hidden>
+  <div class="ws-head">
+    <h2>Workshop</h2>
+    <button type="button" id="ws-close" class="ghost">Close</button>
+  </div>
+  <div class="ws-body">
+    <details open>
+      <summary>Mix</summary>
+      <div id="mix"></div>
+    </details>
+    <details>
+      <summary>Time</summary>
+      <label class="row">Plate speed <span class="seg" data-key="speed">
+        <button type="button" data-val="0.5">½×</button><button type="button" data-val="1">1×</button><button type="button" data-val="2">2×</button><button type="button" data-val="4">4×</button></span></label>
+      <label class="row">Life clock <span class="seg" data-key="clock">
+        <button type="button" data-val="1">real</button><button type="button" data-val="5">5×</button><button type="button" data-val="20">20×</button></span></label>
+      <p class="note">Life clock compresses egg-laying, hatching, growth and lifespan. At "real", the egg-laying circuit wakes about every 20 minutes, as in the animal.</p>
+      <label class="row">Snap notes to a grid <input type="checkbox" id="quant"></label>
+      <label class="row">Tempo <input type="range" id="bpm" min="60" max="150" step="1"><output id="bpm-out"></output></label>
+    </details>
+    <details>
+      <summary>Harmony</summary>
+      <div class="seg wide" data-key="mood" id="mood-seg"></div>
+      <p class="note" id="mood-hint"></p>
+    </details>
+    <details>
+      <summary>Ecology</summary>
+      <label class="row">Most worms <input type="range" id="maxWorms" min="3" max="16" step="1"><output id="maxWorms-out"></output></label>
+      <label class="row">Hunters <span class="stepper"><button type="button" id="pred-minus">−</button><output id="pred-out">0</output><button type="button" id="pred-plus">+</button></span></label>
+      <label class="row">New lawns appear by themselves <input type="checkbox" id="autoFeed"></label>
+      <label class="row">New arrivals if the plate empties <input type="checkbox" id="autoReseed"></label>
+      <div class="btns">
+        <button type="button" id="new-plate">New plate</button>
+        <button type="button" id="clear-fungus">Clear fungus</button>
+        <button type="button" id="clear-tracks">Wipe tracks</button>
+      </div>
+    </details>
+    <details>
+      <summary>MIDI out</summary>
+      <p class="note">Send the plate to hardware or a DAW. Ch 1 chord voices, ch 2 bass, ch 3 bells, ch 4 hunter brass, ch 10 percussion.</p>
+      <div class="btns"><button type="button" id="midi-on">Find MIDI outputs</button></div>
+      <select id="midi-port" hidden></select>
+    </details>
+    <details>
+      <summary>What is real here</summary>
+      <p class="note"><b>From the animal:</b> the forward / reverse / turn loop, the half-second body wave, roaming and dwelling (serotonin and PDF), turning more when food odour falls and steering up the gradient, the nose-touch and bite escape through ASH, pumping rates, the two-phase egg-laying clock run by HSN, and <i>Pristionchus</i> biting adults off lawns and killing larvae. Ring-forming fungi really do snare worms, and touch helps them escape.</p>
+      <p class="note"><b>Invented:</b> neuron brightness is read off behaviour rather than computed from the wiring diagram. Encounters are rule-based. All of the note choices are mine.</p>
+    </details>
+  </div>
+</aside>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

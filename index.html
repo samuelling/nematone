@@ -10,9 +10,11 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="css/style.css">
+<script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>
 </head>
 <body>
-<canvas id="dish" aria-label="A petri dish of simulated nematodes"></canvas>
+<canvas id="fruit" aria-hidden="true"></canvas>
+<canvas id="dish" aria-label="Simulated nematodes in a petri dish or a rotting fruit"></canvas>
 
 <header id="top">
   <div class="brand">Nematone</div>
@@ -31,7 +33,8 @@
 <nav id="dock" hidden>
   <button type="button" data-act="worm">+ Worm</button>
   <button type="button" data-act="hunter">+ Hunter</button>
-  <button type="button" data-act="fungus">+ Fungus</button>
+  <button type="button" data-act="fungus" class="only-dish">+ Fungus</button>
+  <button type="button" data-act="carrier" class="only-fruit">+ Isopod</button>
   <button type="button" data-act="pause" id="btn-pause">Pause</button>
   <button type="button" data-act="workshop" class="strong">Workshop</button>
 </nav>
@@ -39,9 +42,18 @@
 <!-- guided start -->
 <section id="intro">
   <div class="card">
-    <div class="step-count" id="step-count">Step 1 of 5</div>
+    <div class="step-count" id="step-count">Step 1 of 6</div>
 
     <div class="step" data-step="0">
+      <h1>Choose the world</h1>
+      <p>Where the worms live. The dish is the lab. The fruit is where they live in the wild, with the whole life cycle.</p>
+      <div class="opts" data-key="world">
+        <button type="button" data-val="dish"><b>Petri dish</b><span>A flat agar plate with lawns, fungus and hunters.</span></button>
+        <button type="button" data-val="fruit"><b>Rotting fruit</b><span>A 3D world that rots, booms and busts. Dauers ride isopods to the next fruit, and the key moves up a fifth.</span></button>
+      </div>
+    </div>
+
+    <div class="step" data-step="1" hidden>
       <h1>Seed the plate</h1>
       <p>Each worm is one voice. Its crawl is the bass, its senses are the percussion, and its place in the chord shifts every time it turns.</p>
       <div class="opts" data-key="worms">
@@ -51,7 +63,7 @@
       </div>
     </div>
 
-    <div class="step" data-step="1" hidden>
+    <div class="step" data-step="2" hidden>
       <h1>Release the hunters</h1>
       <p><i>Pristionchus</i> bites adults off the food and eats larvae. Every bite throws a worm into reverse, and its note into tension.</p>
       <div class="opts" data-key="preds">
@@ -61,21 +73,21 @@
       </div>
     </div>
 
-    <div class="step" data-step="2" hidden>
+    <div class="step" data-step="3" hidden>
       <h1>Pick the weather</h1>
       <p>The scale every voice is tuned to. Each food lawn then gets its own chord inside it.</p>
       <div class="opts two" data-key="mood" id="mood-opts"></div>
     </div>
 
-    <div class="step" data-step="3" hidden>
+    <div class="step" data-step="4" hidden>
       <h1>Pick the voicing</h1>
       <p>The instruments that play the plate. Tap one to hear a short phrase. You can switch any time in the Workshop.</p>
       <div class="opts two" data-key="style" id="style-opts"></div>
     </div>
 
-    <div class="step" data-step="4" hidden>
+    <div class="step" data-step="5" hidden>
       <h1>Listen</h1>
-      <p><b>Tap a worm</b> to follow it and hear it up close.<br><b>Tap bare agar</b> to drop food. Worms carry a lawn's chord with them when they leave.</p>
+      <p><b>Tap a worm</b> to follow it and hear it up close.<br><b>Tap empty space</b> to drop food. Worms carry a lawn's chord with them when they leave.<span class="only-fruit"><br><b>Drag</b> to turn the fruit.</span></p>
       <p class="quiet">Headphones help: each voice sits where its worm is on the plate. The strip along the bottom is the score being written.</p>
     </div>
 
@@ -119,6 +131,7 @@
     </details>
     <details>
       <summary>Ecology</summary>
+      <div class="seg grid two" data-key="world"><button type="button" data-val="dish">Petri dish</button><button type="button" data-val="fruit">Rotting fruit</button></div>
       <p class="note">Worms breed by themselves: each is a self-fertilising hermaphrodite, as in the animal. Eggs laid while the plate is under its cap glow gold and hatch; past the cap they are laid unfertilised and fade.</p>
       <label class="row">Most worms <input type="range" id="maxWorms" min="3" max="16" step="1"><output id="maxWorms-out"></output></label>
       <label class="row">Hunters <span class="stepper"><button type="button" id="pred-minus">−</button><output id="pred-out">0</output><button type="button" id="pred-plus">+</button></span></label>
@@ -126,7 +139,8 @@
       <label class="row">New arrivals if the plate empties <input type="checkbox" id="autoReseed"></label>
       <div class="btns">
         <button type="button" id="new-plate">New plate</button>
-        <button type="button" id="clear-fungus">Clear fungus</button>
+        <button type="button" id="clear-fungus" class="only-dish">Clear fungus</button>
+        <button type="button" id="call-carrier" class="only-fruit">Call an isopod</button>
         <button type="button" id="clear-tracks">Wipe tracks</button>
       </div>
     </details>
@@ -139,6 +153,7 @@
     <details>
       <summary>What is real here</summary>
       <p class="note"><b>From the animal:</b> the forward / reverse / turn loop, the half-second body wave, roaming and dwelling (serotonin and PDF), turning more when food odour falls and steering up the gradient, the nose-touch and bite escape through ASH, pumping rates, self-fertilising hermaphrodites, the two-phase egg-laying clock run by HSN, and <i>Pristionchus</i> biting adults off lawns and killing larvae. Ring-forming fungi really do snare worms, and touch helps them escape.</p>
+      <p class="note"><b>In the fruit:</b> wild <i>C. elegans</i> live in rotting fruit and stems, not soil. Populations boom on a fresh fruit and bust when the bacteria run out; crowded, hungry larvae become dauers, which climb to a surface, stand on their tails and wave (nictation) until an invertebrate carries them off. In 3D, worms also roll their bending plane during turns.</p>
       <p class="note"><b>Invented:</b> neuron brightness is read off behaviour rather than computed from the wiring diagram. Encounters are rule-based. All of the note choices are mine.</p>
     </details>
   </div>

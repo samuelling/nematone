@@ -69,7 +69,7 @@ export const MOTOR = [
 
 let WORM_HUES = [188, 262, 140, 44, 318, 210, 96, 20, 286, 168, 64, 340];
 
-class Worm {
+export class Worm {
   constructor(sim, o = {}) {
     this.sim = sim;
     this.id = sim.nextId++;
@@ -263,7 +263,7 @@ class Worm {
     const sim = this.sim;
     if (this.dead) { this.deadT += dt; return; }
     const clock = sim.cfg.clock;
-    this.age += dt;
+    this.age += dt * (this.ageRate ?? 1);
     this.stateT += dt;
     this.fleeT = Math.max(0, this.fleeT - dt);
     this.boostT = Math.max(0, this.boostT - dt);
@@ -275,7 +275,7 @@ class Worm {
 
     // growth and ageing (elegans only)
     if (!this.pred) {
-      if (this.size < 1) {
+      if (this.size < 1 && !this.dauer) {
         this.size = Math.min(1, this.size + (dt * 0.72 * clock) / 1200);
         if (this.size >= 1) this.emit('adult');
       }
@@ -284,12 +284,12 @@ class Worm {
 
     // --- sensing ---
     const h = this.head;
-    const C = sim.odor(h.x, h.y);
+    const C = sim.odor(h.x, h.y, h.z);
     const raw = (C - this.C) / dt;
     this.C = C;
     this.dC += (raw - this.dC) * Math.min(1, dt / 0.8);
 
-    const patch = sim.patchAt(h.x, h.y);
+    const patch = sim.patchAt(h.x, h.y, h.z);
     const wasOn = this.onFood;
     this.onFood = !!patch && patch.amount > 0.08;
     if (this.onFood) {
@@ -301,7 +301,7 @@ class Worm {
         }
       }
       this.offFoodT = 0;
-      patch.amount -= 0.001 * this.size * dt * (this.pred ? 0.5 : 1);
+      patch.amount -= (sim.eatRate ?? 0.001) * this.size * dt * (this.pred ? 0.5 : 1);
     } else {
       this.offFoodT += dt;
     }
@@ -317,6 +317,7 @@ class Worm {
     else {
       rate = this.onFood ? (this.dwell ? 4.3 : 3.2) : 0.5;
       if (this.state === 'R' || this.state === 'X') rate *= 0.15;
+      if (this.dauer || this.state === 'N') rate = 0;
     }
     this.pumpAcc += rate * dt;
     if (this.pumpAcc >= 1) {

@@ -27,6 +27,25 @@ Each worm is one voice in an ensemble. Nothing is scripted: the arrangement is w
 | Food lawn | Sets the chord. Worms keep the chord of the last lawn they fed on. |
 | Position on the plate | Stereo position |
 
+## Two worlds
+
+**Petri dish** — the lab: a flat agar plate with lawns, ring-forming fungus and hunters.
+
+**Rotting fruit** — where *C. elegans* actually lives in the wild, in 3D, with the full life cycle:
+
+1. A few dauers arrive on a fresh fruit. Bacteria bloom as it rots.
+2. The dauers find food and wake, grow, and self-fertilise. The population booms.
+3. The fruit's reserve runs down and the blooms are grazed away. Crowded, hungry larvae seal themselves into dauers (a non-feeding, stress-proof stage). Starving adults age fast.
+4. Dauers climb to the skin, stand on their tails and wave (nictation), waiting for a ride.
+5. An isopod walks across the skin; any nictating dauer it brushes climbs aboard. Its fourteen legs bring a beat.
+6. It carries them to a fresh fruit, and the key moves up a fifth.
+
+In 3D each worm undulates in its own bending plane and can roll that plane during a turn, as worms do in 3D gels (Bilbao et al., 2018). Drag to turn the fruit, tap a worm to follow it, tap empty space to drop a bloom. Dauers are silent; they rejoin the ensemble when they wake.
+
+Ecology sources: Frézal & Félix, *C. elegans outside the Petri dish*, eLife 2015; Schulenburg & Félix, *The natural biotic environment of Caenorhabditis elegans*, Genetics 2017.
+
+The 3D world uses [three.js](https://threejs.org) (MIT), bundled in `js/vendor/`.
+
 ## Look
 
 Night Print: a darkfield room with a cyanotype plate inside it. Worms are pale photogram silhouettes with a cyan bloom and long-exposure trails; every neuron shares one cyan hue and flares white when it fires; the hunter's ember is the only warm colour.
@@ -84,7 +103,9 @@ No build step. Serve the folder and open it:
 python3 -m http.server 8000
 ```
 
-- `js/sim.js` the ecosystem (no DOM; runs in Node)
+- `js/sim.js` the dish ecosystem and the worm (no DOM; runs in Node)
+- `js/sim3d.js` the rotting fruit: 3D worms and the life cycle (runs in Node)
+- `js/render3d.js` the fruit in 3D
 - `js/audio.js` the instruments and the mapping
 - `js/render.js` the picture
 - `js/main.js` the guided start, workshop and glue

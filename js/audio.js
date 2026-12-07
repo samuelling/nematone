@@ -188,11 +188,13 @@ export class AudioEngine {
     this.midi = null;
     this.pumpBudget = 0;
     this.nWorms = 1;
+    this.shift = 0;      // key change per fruit, in semitones
+    this.panScale = 1;
   }
 
   get style() { return STYLES[this.styleId]; }
   get scale() { return MOODS[this.mood].scale; }
-  get root() { return MOODS[this.mood].root; }
+  get root() { return MOODS[this.mood].root + this.shift; }
   get grid() { return 60 / this.bpm / 4; }
   get fifth() { return this.scale.length === 5 ? 3 : 4; }
 
@@ -336,7 +338,7 @@ export class AudioEngine {
     return Math.ceil((now - this.t0) / g) * g + this.t0 + extra * g;
   }
 
-  pan(x) { return clamp((x / R) * 0.85, -1, 1); }
+  pan(x) { return clamp((x / R) * 0.85 * this.panScale, -1, 1); }
   spot(w) { return this.focusId < 0 ? 1 : w && w.id === this.focusId ? 1.7 : 0.5; }
   norm() { return 1 / Math.sqrt(Math.max(1, this.nWorms / 4)); }
   trim(k) { return TRIM[k] ?? 1; }
@@ -847,12 +849,13 @@ export class AudioEngine {
     const ctx = this.ctx, now = ctx.currentTime;
     this.pumpBudget = Math.min(3, this.pumpBudget + dt * 12);
     let live = 0;
-    for (const w of sim.worms) if (!w.dead) live++;
+    for (const w of sim.worms) if (!w.dead && !w.dauer) live++;
     this.nWorms = live;
     const norm = this.norm();
 
     const seen = new Set();
     for (const w of sim.worms) {
+      if (w.dauer || w.riding) continue; // a dauer is sealed and silent
       seen.add(w.id);
       let v = this.pads.get(w.id);
       if (!v) { v = this.makePad(w); this.pads.set(w.id, v); }
@@ -958,7 +961,7 @@ export class AudioEngine {
         let midi;
         if (e.rev) midi = w.escape ? this.deg(d, oct) - 1 : this.deg(d + 1, oct);
         else midi = this.deg(d, oct);
-        const gain = (small ? 0.085 : 0.17) * (w.dwell ? 0.6 : 1) * norm * spot;
+        const gain = (small ? 0.085 : 0.17) * (w.dwell ? 0.6 : 1) * (w.dauer ? 0.35 : 1) * norm * spot;
         const t = this.q();
         this.bassVoice(midi, t, gain, pan, { small, rev: e.rev, dwell: w.dwell });
         this.midiNote(2, midi, gain * 4, 0.25, t);
@@ -1095,6 +1098,58 @@ export class AudioEngine {
       case 'hatch': {
         for (let j = 0; j < 3; j++) this.mel(s.mel, 'egg', this.deg(w.key + j * 2, 6), this.q(j), 0.06, pan, 0.4);
         this.mark(3, 140, 0.8, 2);
+        break;
+      }
+      // ---- the fruit's life cycle
+      case 'dauer': {
+        const t = this.q();
+        this.mel(s.mel, 'pad', this.deg(w.key + 4, 4), t, 0.06, pan, 1.2);
+        this.mel(s.mel, 'pad', this.deg(w.key, 3), t + this.grid * 3, 0.06, pan, 2.5);
+        this.mark(0, 200, 0.6, 0);
+        break;
+      }
+      case 'recover': {
+        for (let j = 0; j < 3; j++) this.mel(s.mel, 'pad', this.deg(w.key + j * 2, 4), this.q(j * 2), 0.06, pan, 0.8);
+        this.mark(0, 200, 0.9, 1);
+        break;
+      }
+      case 'nictate': {
+        this.mel(s.twitch, 'egg', this.deg(w.key + 7, 5), this.q(), 0.09, pan);
+        break;
+      }
+      case 'sway': {
+        const d = w.key + [0, 2, 4, 2][e.k % 4];
+        this.mel(s.mel, 'egg', this.deg(d, 6), this.q(), 0.025, pan, 0.6);
+        break;
+      }
+      case 'carrier': {
+        const p = this.pan(e.c.pos.x);
+        this.mel(s.egg, 'pad', this.deg(0, 2), this.q(), 0.22, p, 3);
+        this.noiseHit(this.ctx.currentTime + 0.02, { type: 'bandpass', freq: 400, q: 0.8, gain: 0.08, dur: 1.2, attack: 0.6, sweep: 1600, pan: p, layer: 'pred' });
+        break;
+      }
+      case 'step': {
+        // fourteen legs on the skin: the isopod brings a beat
+        this.percHit(e.k % 2 ? 'knock' : 'tick', this.q(), 0.45, this.pan(e.x), 0);
+        this.mark(4, 200, 0.4, 2);
+        break;
+      }
+      case 'board': {
+        this.mel(s.egg, 'egg', this.deg(w.key + 7, 5), this.q(), 0.24, pan);
+        this.mark(3, 200, 1, 1);
+        break;
+      }
+      case 'carrierGone': {
+        if (e.riders) this.mel(s.egg, 'pad', this.deg(this.fifth, 2), this.q(), 0.2, 0, 3);
+        break;
+      }
+      case 'newFruit': {
+        // a fresh fruit, a fifth higher
+        if (!e.first) { this.shift = ((this.shift + 7 + 6) % 12) - 6; this.retune(); }
+        const t = this.q(2);
+        this.mel(s.egg, 'pad', this.deg(0, 3), t, 0.2, -0.3, 4);
+        this.mel(s.egg, 'pad', this.deg(this.fifth, 3), t + this.grid * 2, 0.16, 0.3, 4);
+        this.mel(s.egg, 'egg', this.deg(7, 5), t + this.grid * 4, 0.2, 0, 1);
         break;
       }
       case 'death': {

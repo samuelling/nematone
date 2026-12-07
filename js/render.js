@@ -365,6 +365,23 @@ export class Renderer {
     this.drawRibbon(ctx, now);
   }
 
+  // In the fruit world this canvas only carries the vignette, fades and the score.
+  drawOverlay(now, fade = 0) {
+    const ctx = this.ctx, dpr = this.dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, this.w, this.h);
+    const cxo = this.w / 2, cyo = (this.h - this.ribbonH) / 2;
+    const vg = ctx.createRadialGradient(cxo, cyo, Math.min(this.w, this.h) * 0.35, cxo, cyo, Math.max(this.w, this.h) * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.5)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, this.w, this.h);
+    if (fade > 0) { ctx.fillStyle = `rgba(2,5,11,${fade})`; ctx.fillRect(0, 0, this.w, this.h); }
+    this.drawRibbon(ctx, now);
+  }
+
   updateTracks(sim) {
     const t = this.tctx, sc = TS / (2 * (R + TPAD));
     t.lineCap = 'round';

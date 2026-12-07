@@ -1,17 +1,20 @@
-// Nematone — the sound, voiced like a modular synth rack.
+// Nematone — the sound.
 //
-//   pad      complex oscillator per worm: triangle into a wavefolder, then a
-//            resonant low-pass. The body wave turns the fold knob. Pitch is the
-//            worm's seat in the chord of the last lawn it fed on, with glide.
-//   bass     low-pass-gate plucks ("Buchla bongos"), one per half body-wave
-//   perc     sensory neurons as pinged filters, noise bursts and metal hats
-//   pump     pharyngeal pumping clocks a little looping random sequence per
-//            worm (a shift register that slowly mutates)
-//   egg      HSN active phase: plucked strings on vulval twitches, a struck
-//            modal resonator for each egg
-//   pred     Pristionchus: driven saws through a resonant filter, pulsed by
-//            its pharynx; a filter zap on a bite
-//   fx       wobbling tape-style echo with saturation in the loop, plate reverb
+// The mapping from behaviour to music is fixed; the instruments that play it
+// are a choice of "voicing". Every role below dispatches to the voicing's
+// instrument for that role:
+//
+//   pad      one held voice per worm: its seat in the chord of its last lawn;
+//            reversing bends it into tension, the body wave animates its timbre
+//   bass     one note per half body-wave (dorsal = root, ventral = fifth)
+//   perc     sensory neurons: AWC shaker, AWA tick, gentle touch hat, nose knock
+//   pump     pharyngeal pumping clocks an 8-step random loop per worm that
+//            slowly rewrites itself
+//   twitch   egg-laying active phase: a figure on each vulval twitch
+//   egg      one note per egg laid
+//   hunter   Pristionchus: a drone pulsed by its pharynx
+//   bite     a bite (and a kill)
+//   mel      small figures: turns, lawns, hatchings, deaths
 
 import { R, NPTS } from './sim.js';
 
@@ -20,37 +23,157 @@ export const MOODS = {
   day: { name: 'Daybreak', hint: 'Lydian in F. Bright and weightless.', root: 5, scale: [0, 2, 4, 6, 7, 9, 11] },
   ember: { name: 'Ember', hint: 'Phrygian in E. Dark, close, uneasy.', root: 4, scale: [0, 1, 3, 5, 7, 8, 10] },
   lantern: { name: 'Lantern', hint: 'Pentatonic in A. Nothing can clash.', root: 9, scale: [0, 3, 5, 7, 10] },
+  pelog: { name: 'Pelog', hint: 'A five-note gamelan-like scale on E.', root: 4, scale: [0, 1, 3, 7, 8] },
 };
 
+export const STYLES = {
+  rack: {
+    name: 'Rack', hint: 'Eurorack: wavefolders, low-pass gates, tape echo.',
+    pad: 'fold', bass: 'lpg', perc: 'rack', pump: 'res', mel: 'lpg', twitch: 'string', egg: 'modal', hunter: 'driven', bite: 'zap',
+    fx: { rev: 2.4, revWet: 0.85, fb: 0.47, dlp: 2300, dly: 3, wow: 0.0013, sat: 1.6 },
+  },
+  glass: {
+    name: 'Glass', hint: 'Soft analogue pads, kalimba and bells. The gentlest.',
+    pad: 'soft', bass: 'saw', perc: 'soft', pump: 'sine', mel: 'tri', twitch: 'kalimba', egg: 'bell', hunter: 'brass', bite: 'stab',
+    fx: { rev: 3.4, revWet: 0.9, fb: 0.36, dlp: 2600, dly: 3, wow: 0, sat: 0.6 },
+  },
+  chip: {
+    name: 'Chip', hint: 'Game-console channels: pulse, triangle and noise.',
+    pad: 'pulse', bass: 'tri', perc: 'chip', pump: 'pulse', mel: 'pulse', twitch: 'pulse', egg: 'arp', hunter: 'buzz', bite: 'chip',
+    fx: { rev: 0.9, revWet: 0.3, fb: 0.3, dlp: 5000, dly: 2, wow: 0, sat: 0.4 },
+  },
+  wood: {
+    name: 'Woodshop', hint: 'Marimba, upright bass, hand drums and reeds.',
+    pad: 'reed', bass: 'upright', perc: 'hand', pump: 'wood', mel: 'marimba', twitch: 'marimba', egg: 'kalimba', hunter: 'bowed', bite: 'slap',
+    fx: { rev: 1.8, revWet: 0.7, fb: 0.26, dlp: 1800, dly: 3, wow: 0.0006, sat: 0.9 },
+  },
+  gamelan: {
+    name: 'Gamelan', hint: 'Beating metallophones and gongs. Try it with Pelog.',
+    pad: 'ombak', bass: 'gong', perc: 'gamelan', pump: 'metal', mel: 'saron', twitch: 'saron', egg: 'gong', hunter: 'gongdrone', bite: 'gong',
+    fx: { rev: 3, revWet: 0.85, fb: 0.24, dlp: 3500, dly: 4, wow: 0, sat: 0.5 },
+  },
+  nebula: {
+    name: 'Nebula', hint: 'FM drones in a huge space. Slow and blurred.',
+    pad: 'fm', bass: 'fm', perc: 'air', pump: 'glint', mel: 'fmbell', twitch: 'fmbell', egg: 'fmbell', hunter: 'sub', bite: 'swell',
+    fx: { rev: 6, revWet: 0.55, fb: 0.4, dlp: 1600, dly: 6, wow: 0.002, sat: 0.5 },
+  },
+};
+
+// Held voices. cut = filter cutoff for [dwelling, roaming, reversing, escaping].
+const PADS = {
+  fold: { o1: 'triangle', o2: 'sine', r2: 0.5, l2: 0.4, fold: true, q: 3.2, glide: 0.16, cut: [650, 1700, 2600, 3600], gain: 0.062 },
+  soft: { o1: 'triangle', o2: 'sawtooth', r2: 1, c1: -5, c2: 6, l2: 0.32, q: 0.8, glide: 0.12, cut: [520, 1500, 2300, 3400], gain: 0.085 },
+  pulse: { o1: 'pw25', o2: 'pw125', r2: 2, l2: 0.3, q: 0.3, glide: 0, drift: 0, cut: [3200, 5000, 7000, 8000], gain: 0.03 },
+  reed: { o1: 'square', o2: 'sawtooth', r2: 1, c2: -7, l2: 0.3, q: 1.2, glide: 0.08, vib: 0.004, cut: [600, 1100, 1700, 2400], gain: 0.07 },
+  ombak: { o1: 'sine', o2: 'sine', r2: 1, hz2: 4.5, l2: 0.9, mod: 3.5, idx: [0.3, 0.7, 1.4, 2.2], q: 0.5, glide: 0.03, drift: 0, cut: [3000, 4000, 5000, 6000], gain: 0.05 },
+  fm: { o1: 'sine', o2: 'sine', r2: 1.004, l2: 0.6, mod: 2, idx: [0.4, 1.0, 2.2, 3.2], q: 0.5, glide: 0.5, cut: [1400, 2600, 3600, 5000], gain: 0.075 },
+};
+
+// Hunter drones. oscs: [wave, semitones, cents, level, extra Hz].
+// cut: [base, + per unit of hunting, + while feeding].
+const DRONES = {
+  driven: { oscs: [['sawtooth', 0, -11, 1], ['sawtooth', 12, 9, 0.5], ['square', 0, 3, 0.35]], ftype: 'lowpass', q: 6.5, sat: true, sh: 130, cut: [200, 1500, 900], gain: 0.085 },
+  brass: { oscs: [['sawtooth', 0, -9, 1], ['sawtooth', 12, 7, 0.5], ['square', 7, 0, 0.18]], ftype: 'lowpass', q: 2.2, cut: [190, 1500, 900], gain: 0.11 },
+  buzz: { oscs: [['pw25', 0, 0, 1], ['pw125', -12, 0, 0.5]], ftype: 'lowpass', q: 0.3, cut: [1400, 3000, 1500], gain: 0.045 },
+  bowed: { oscs: [['sawtooth', 0, -5, 1], ['sawtooth', 0, 6, 0.8], ['sawtooth', 7, 0, 0.3]], ftype: 'bandpass', q: 1.6, vib: 0.007, cut: [300, 900, 600], gain: 0.16 },
+  gongdrone: { oscs: [['sine', 0, 0, 1], ['sine', 0, 0, 0.9, 3.5], ['sine', 12, 0, 0.25, 1.7], ['sine', 19, 0, 0.12]], ftype: 'lowpass', q: 0.5, cut: [1500, 2500, 1500], gain: 0.14 },
+  sub: { oscs: [['sine', -12, 0, 1], ['triangle', 0, 0, 0.35], ['sawtooth', 7, 0, 0.08]], ftype: 'lowpass', q: 1, cut: [220, 900, 600], gain: 0.16 },
+};
+
+// Per-instrument gain trims so every voicing sits at the same loudness.
+export const TRIM = {
+  'mel:lpg': 0.971,
+  'mel:string': 1.04,
+  'mel:modal': 0.534,
+  'mel:tri': 1.15,
+  'mel:kalimba': 0.998,
+  'mel:bell': 0.775,
+  'mel:pulse': 0.699,
+  'mel:arp': 0.766,
+  'mel:marimba': 0.792,
+  'mel:saron': 0.459,
+  'mel:gong': 0.419,
+  'mel:fmbell': 0.847,
+  'bass:lpg': 1,
+  'bass:saw': 0.892,
+  'bass:tri': 1,
+  'bass:upright': 3.81,
+  'bass:gong': 0.534,
+  'bass:fm': 1.06,
+  'rack:shaker': 0.251,
+  'rack:tick': 0.14,
+  'rack:hat': 0.296,
+  'rack:knock': 0.13,
+  'soft:shaker': 0.154,
+  'soft:tick': 0.162,
+  'soft:hat': 0.122,
+  'soft:knock': 0.117,
+  'chip:shaker': 0.0458,
+  'chip:tick': 0.133,
+  'chip:hat': 0.156,
+  'chip:knock': 0.12,
+  'hand:shaker': 0.129,
+  'hand:tick': 0.15,
+  'hand:hat': 0.162,
+  'hand:knock': 0.129,
+  'gamelan:shaker': 0.107,
+  'gamelan:tick': 0.123,
+  'gamelan:hat': 0.297,
+  'gamelan:knock': 0.136,
+  'air:shaker': 0.204,
+  'air:tick': 0.163,
+  'air:hat': 0.121,
+  'air:knock': 0.145,
+  'pump:res': 0.999,
+  'pump:sine': 1.82,
+  'pump:pulse': 1.4,
+  'pump:wood': 1.36,
+  'pump:metal': 1.41,
+  'pump:glint': 1.77,
+  'pad:pulse': 3.3,
+  'hunter:bowed': 2.5,
+  'hunter:buzz': 1.8,
+  'hunter:brass': 1.4,
+  'bite:zap': 1,
+  'bite:stab': 0.82,
+  'bite:chip': 2.2,
+  'bite:slap': 1,
+  'bite:gong': 0.7,
+  'bite:swell': 1.25,
+};
+
+const BASIC = new Set(['sine', 'square', 'sawtooth', 'triangle']);
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
-const MAKEUP = 1.5; // the mix is built quiet; saturation and a compressor follow
+const MAKEUP = 1.5;
 
 export const LAYERS = [
   { id: 'pad', name: 'Chord voices', level: 0.8, rev: 0.42, del: 0.1 },
   { id: 'bass', name: 'Body-wave bass', level: 0.8, rev: 0.12, del: 0.14 },
   { id: 'perc', name: 'Sensory percussion', level: 0.7, rev: 0.18, del: 0.28 },
   { id: 'pump', name: 'Pharynx sequence', level: 0.5, rev: 0.25, del: 0.3 },
-  { id: 'egg', name: 'Egg-laying strings', level: 0.85, rev: 0.5, del: 0.4 },
+  { id: 'egg', name: 'Egg-laying', level: 0.85, rev: 0.5, del: 0.4 },
   { id: 'pred', name: 'Hunters', level: 0.8, rev: 0.2, del: 0.08 },
 ];
 
-// wavefolder: drive it harder and the wave folds back on itself
 const FOLD = (() => {
   const n = 4096, c = new Float32Array(n);
   for (let i = 0; i < n; i++) c[i] = Math.sin(2 * Math.PI * ((i / (n - 1)) * 2 - 1));
   return c;
 })();
-const SAT = (() => {
-  const n = 2048, c = new Float32Array(n), k = Math.tanh(1.6);
-  for (let i = 0; i < n; i++) c[i] = Math.tanh(1.6 * ((i / (n - 1)) * 2 - 1)) / k;
+const tanhCurve = (k) => {
+  const n = 2048, c = new Float32Array(n), m = Math.tanh(k);
+  for (let i = 0; i < n; i++) c[i] = Math.tanh(k * ((i / (n - 1)) * 2 - 1)) / m;
   return c;
-})();
+};
+const SAT = tanhCurve(1.6);
+const SAT3 = tanhCurve(3);
 
 export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.mood = 'tide';
+    this.styleId = 'rack';
     this.bpm = 96;
     this.quant = true;
     this.master = 0.8;
@@ -58,8 +181,8 @@ export class AudioEngine {
     this.pads = new Map();
     this.drones = new Map();
     this.holds = new Map();
-    this.tm = new Map();       // per-worm looping random sequences
-    this.strings = new Map();  // plucked-string buffers by note
+    this.tm = new Map();
+    this.strings = new Map();
     this.focusId = -1;
     this.mark = () => {};
     this.midi = null;
@@ -67,6 +190,7 @@ export class AudioEngine {
     this.nWorms = 1;
   }
 
+  get style() { return STYLES[this.styleId]; }
   get scale() { return MOODS[this.mood].scale; }
   get root() { return MOODS[this.mood].root; }
   get grid() { return 60 / this.bpm / 4; }
@@ -91,15 +215,66 @@ export class AudioEngine {
     const ctx = (this.ctx = new AC({ latencyHint: 'interactive' }));
     this.t0 = ctx.currentTime;
 
+    const pw = (d) => {
+      const n = 64, re = new Float32Array(n), im = new Float32Array(n);
+      for (let k = 1; k < n; k++) re[k] = (2 / (k * Math.PI)) * Math.sin(k * Math.PI * d);
+      return ctx.createPeriodicWave(re, im);
+    };
+    this.waves = { pw25: pw(0.25), pw125: pw(0.125) };
+
+    // master: gain → drive → fixed tanh → trim → compressor
     this.out = ctx.createGain();
     this.out.gain.value = this.master * MAKEUP;
+    this.drive = ctx.createGain();
+    this.trimOut = ctx.createGain();
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 4;
     comp.attack.value = 0.006; comp.release.value = 0.2;
-    this.out.connect(this.shaper(SAT, '2x')).connect(comp).connect(ctx.destination);
+    this.out.connect(this.drive).connect(this.shaper(SAT3, '2x')).connect(this.trimOut).connect(comp).connect(ctx.destination);
 
-    // plate-ish reverb
-    const len = Math.floor(ctx.sampleRate * 2.4);
+    this.revIn = ctx.createGain();
+    this.revOut = ctx.createGain();
+    this.revOut.connect(this.out);
+
+    this.delay = ctx.createDelay(2);
+    const wow = ctx.createOscillator();
+    this.wowG = ctx.createGain();
+    wow.frequency.value = 0.31;
+    wow.connect(this.wowG).connect(this.delay.delayTime);
+    wow.start();
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 210;
+    this.dlp = ctx.createBiquadFilter(); this.dlp.type = 'lowpass';
+    this.fb = ctx.createGain();
+    this.delay.connect(hp).connect(this.dlp).connect(this.shaper(SAT)).connect(this.fb).connect(this.delay);
+    const wet = ctx.createGain(); wet.gain.value = 0.9;
+    this.dlp.connect(wet).connect(this.out);
+
+    this.bus = {};
+    for (const l of LAYERS) {
+      const g = ctx.createGain();
+      g.gain.value = this.levels[l.id];
+      g.connect(this.out);
+      const r = ctx.createGain(); r.gain.value = l.rev; g.connect(r).connect(this.revIn);
+      const d = ctx.createGain(); d.gain.value = l.del; g.connect(d).connect(this.delay);
+      this.bus[l.id] = g;
+    }
+
+    const sr = ctx.sampleRate;
+    const nb = ctx.createBuffer(1, sr, sr), nd = nb.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    this.noise = nb;
+    // lo-fi console noise: random ±1 held for a few samples
+    const cb = ctx.createBuffer(1, sr, sr), cd = cb.getChannelData(0);
+    for (let i = 0, v = 1; i < cd.length; i++) { if (i % 5 === 0) v = Math.random() < 0.5 ? -1 : 1; cd[i] = v; }
+    this.crunch = cb;
+
+    this.applyFx();
+  }
+
+  applyFx() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, fx = this.style.fx, now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * fx.rev);
     const ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const d = ir.getChannelData(c);
@@ -110,40 +285,32 @@ export class AudioEngine {
         d[i] = lp * Math.pow(1 - k, 2.6) * (i < 300 ? i / 300 : 1);
       }
     }
-    this.rev = ctx.createConvolver();
-    this.rev.buffer = ir;
-    const revOut = ctx.createGain();
-    revOut.gain.value = 0.85;
-    this.rev.connect(revOut).connect(this.out);
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    this.revIn.disconnect();
+    this.revIn.connect(conv).connect(this.revOut);
+    if (this.conv) { const old = this.conv; setTimeout(() => old.disconnect(), 200); }
+    this.conv = conv;
+    // longer rooms build up more energy; keep the wet level comparable
+    this.revOut.gain.setTargetAtTime(fx.revWet / Math.sqrt(fx.rev / 2.4), now, 0.05);
+    this.fb.gain.setTargetAtTime(fx.fb, now, 0.05);
+    this.dlp.frequency.setTargetAtTime(fx.dlp, now, 0.05);
+    this.delay.delayTime.setTargetAtTime(Math.min(1.9, this.grid * fx.dly), now, 0.3);
+    this.wowG.gain.setTargetAtTime(fx.wow, now, 0.05);
+    this.drive.gain.setTargetAtTime(fx.sat / 3, now, 0.05);
+    this.trimOut.gain.setTargetAtTime(Math.tanh(3) / Math.tanh(fx.sat), now, 0.05);
+  }
 
-    // tape echo: filtered, saturated feedback and a slow wow on the delay time
-    this.delay = ctx.createDelay(2);
-    this.delay.delayTime.value = this.grid * 3;
-    const wow = ctx.createOscillator(), wowG = ctx.createGain();
-    wow.frequency.value = 0.31; wowG.gain.value = 0.0013;
-    wow.connect(wowG).connect(this.delay.delayTime);
-    wow.start();
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 210;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2300;
-    const fb = ctx.createGain(); fb.gain.value = 0.47;
-    this.delay.connect(hp).connect(lp).connect(this.shaper(SAT)).connect(fb).connect(this.delay);
-    const wet = ctx.createGain(); wet.gain.value = 0.9;
-    lp.connect(wet).connect(this.out);
-
-    this.bus = {};
-    for (const l of LAYERS) {
-      const g = ctx.createGain();
-      g.gain.value = this.levels[l.id];
-      g.connect(this.out);
-      const r = ctx.createGain(); r.gain.value = l.rev; g.connect(r).connect(this.rev);
-      const d = ctx.createGain(); d.gain.value = l.del; g.connect(d).connect(this.delay);
-      this.bus[l.id] = g;
-    }
-
-    const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const nd = nb.getChannelData(0);
-    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    this.noise = nb;
+  setStyle(id) {
+    if (!STYLES[id] || id === this.styleId) return;
+    this.styleId = id;
+    if (!this.ctx) return;
+    this.applyFx();
+    const now = this.ctx.currentTime;
+    for (const v of this.pads.values()) this.killPad(v, now);
+    this.pads.clear();
+    for (const v of this.drones.values()) this.killDrone(v, now);
+    this.drones.clear();
   }
 
   suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); }
@@ -159,10 +326,9 @@ export class AudioEngine {
   }
   setBpm(v) {
     this.bpm = v;
-    if (this.delay) this.delay.delayTime.setTargetAtTime(this.grid * 3, this.ctx.currentTime, 0.3);
+    if (this.delay) this.delay.delayTime.setTargetAtTime(Math.min(1.9, this.grid * this.style.fx.dly), this.ctx.currentTime, 0.3);
   }
 
-  // next clock tick (or now, if the clock is off)
   q(extra = 0) {
     const now = this.ctx.currentTime + 0.02;
     if (!this.quant) return now + extra * this.grid;
@@ -173,13 +339,22 @@ export class AudioEngine {
   pan(x) { return clamp((x / R) * 0.85, -1, 1); }
   spot(w) { return this.focusId < 0 ? 1 : w && w.id === this.focusId ? 1.7 : 0.5; }
   norm() { return 1 / Math.sqrt(Math.max(1, this.nWorms / 4)); }
+  trim(k) { return TRIM[k] ?? 1; }
 
-  // ---- modules -----------------------------------------------------------
+  midiNote(ch, note, vel, dur, t) {
+    if (this.midi) this.midi.note(ch, note, clamp(vel, 0.05, 1), dur, (t - this.ctx.currentTime) * 1000);
+  }
+
+  // ---- building blocks -----------------------------------------------------
+  setType(o, name) {
+    if (BASIC.has(name)) o.type = name;
+    else o.setPeriodicWave(this.waves[name]);
+  }
+
   voice(layer, pan) {
-    const ctx = this.ctx;
-    const g = ctx.createGain();
+    const g = this.ctx.createGain();
     g.gain.value = 0;
-    const p = ctx.createStereoPanner();
+    const p = this.ctx.createStereoPanner();
     p.pan.value = pan;
     g.connect(p).connect(this.bus[layer]);
     return g;
@@ -187,7 +362,7 @@ export class AudioEngine {
 
   osc(type, freq, t, dur, dest, detune = 0) {
     const o = this.ctx.createOscillator();
-    o.type = type;
+    this.setType(o, type);
     o.frequency.value = freq;
     o.detune.value = detune;
     o.connect(dest);
@@ -202,7 +377,52 @@ export class AudioEngine {
     g.gain.setTargetAtTime(0, t + attack, decay / 4);
   }
 
-  // Low-pass gate: folded triangle whose brightness and loudness fall together.
+  noiseHit(t, { type = 'bandpass', freq = 4000, q = 1, gain = 0.2, dur = 0.05, pan = 0, layer = 'perc', sweep = 0, attack = 0.002, buf = null }) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = buf || this.noise;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = type; f.frequency.value = freq; f.Q.value = q;
+    if (sweep) { f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(sweep, t + attack + dur * 1.5); }
+    const g = this.voice(layer, pan);
+    src.connect(f).connect(g);
+    src.start(t, Math.random() * 0.8);
+    src.stop(t + attack + dur * 2 + 0.3);
+    this.env(g, t, gain, attack, dur);
+  }
+
+  // damped sine with a falling pitch: drums, knocks, pinged filters
+  thump(layer, f0, f1, t, gain, pan, decay, click = 0) {
+    const g = this.voice(layer, pan);
+    const o = this.osc('sine', f0, t, decay * 2 + 0.1, g);
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + Math.max(0.01, decay * 0.6));
+    this.env(g, t, gain, 0.001, decay);
+    if (click) this.noiseHit(t, { type: 'bandpass', freq: Math.min(9000, f0 * 2.5), q: 1.5, gain: gain * click, dur: 0.008, pan, layer });
+  }
+
+  ping(layer, freq, t, gain, pan, decay = 0.12, click = 0.5) {
+    this.thump(layer, freq * 1.03, freq, t, gain, pan, decay, click);
+  }
+
+  hat(t, gain, pan, dur = 0.04, layer = 'perc') {
+    const ctx = this.ctx;
+    const g = this.voice(layer, pan);
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6800; hp.Q.value = 0.8;
+    const mix = ctx.createGain(); mix.gain.value = 0.5;
+    mix.connect(hp).connect(g);
+    for (const f of [410.6, 608.8, 739.2, 1045.4, 1080, 1600]) this.osc('square', f, t, dur * 2 + 0.2, mix);
+    this.env(g, t, gain, 0.001, dur);
+  }
+
+  snare(t, gain, pan, layer = 'perc') {
+    this.noiseHit(t, { type: 'bandpass', freq: 2100, q: 0.7, gain, dur: 0.15, pan, layer });
+    this.noiseHit(t, { type: 'highpass', freq: 5200, q: 0.5, gain: gain * 0.5, dur: 0.09, pan, layer });
+    this.thump(layer, 240, 150, t, gain * 0.9, pan, 0.1);
+  }
+
+  // low-pass gate: folded triangle whose brightness and loudness fall together
   bong(layer, midi, t, gain, pan, { decay = 0.4, fold = 0.34, bright = 1 } = {}) {
     const ctx = this.ctx, f = mtof(midi), dur = decay * 2 + 0.25;
     const g = this.voice(layer, pan);
@@ -218,53 +438,86 @@ export class AudioEngine {
     this.env(g, t, gain, 0.002, decay);
   }
 
-  // A pinged resonant filter is a damped sine; a click gives it the knock.
-  ping(layer, freq, t, gain, pan, decay = 0.12, click = 0.5) {
-    const dur = decay * 2 + 0.1;
+  sawPluck(layer, midi, t, gain, pan, bright = 1, decay = 0.5) {
+    const ctx = this.ctx, f = mtof(midi), dur = decay * 2;
     const g = this.voice(layer, pan);
-    const o = this.osc('sine', freq * 1.03, t, dur, g);
-    o.frequency.setTargetAtTime(freq, t, 0.004);
-    this.env(g, t, gain, 0.001, decay);
-    if (click) this.noiseHit(t, { type: 'bandpass', freq: Math.min(9000, freq * 2), q: 1.5, gain: gain * click, dur: 0.008, pan, layer });
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.Q.value = 1.2;
+    lp.frequency.setValueAtTime(Math.min(9000, f * 7 * bright + 500), t);
+    lp.frequency.setTargetAtTime(f * 1.6 + 120, t, 0.09);
+    lp.connect(g);
+    this.osc('sawtooth', f, t, dur, lp);
+    this.osc('triangle', f * 2, t, dur, lp, 4);
+    this.env(g, t, gain, 0.004, decay);
   }
 
-  noiseHit(t, { type = 'bandpass', freq = 4000, q = 1, gain = 0.2, dur = 0.05, pan = 0, layer = 'perc', sweep = 0 }) {
-    const ctx = this.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    src.loop = true;
-    const f = ctx.createBiquadFilter();
-    f.type = type; f.frequency.value = freq; f.Q.value = q;
-    if (sweep) { f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(sweep, t + dur * 1.5); }
+  // console-style note: flat level, hard release
+  chipNote(layer, wave, midi, t, gain, pan, hold, rel = 0.02) {
     const g = this.voice(layer, pan);
-    src.connect(f).connect(g);
-    src.start(t, Math.random() * 0.8);
-    src.stop(t + dur * 2 + 0.3);
+    this.osc(wave, mtof(midi), t, hold + rel + 0.05, g);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.002);
+    g.gain.setValueAtTime(gain, t + hold);
+    g.gain.linearRampToValueAtTime(0, t + hold + rel);
+  }
+
+  chipSweep(layer, m0, m1, t, gain, pan, dur) {
+    const g = this.voice(layer, pan);
+    const o = this.osc('pw25', mtof(m0), t, dur + 0.05, g);
+    o.frequency.setValueAtTime(mtof(m0), t);
+    o.frequency.exponentialRampToValueAtTime(mtof(m1), t + dur);
+    g.gain.setValueAtTime(gain, t);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+  }
+
+  blip(layer, midi, t, gain, pan, dur = 0.05, type = 'sine') {
+    const g = this.voice(layer, pan);
+    this.osc(type, mtof(midi), t, dur + 0.2, g);
     this.env(g, t, gain, 0.002, dur);
   }
 
-  // six detuned squares through a high-pass: the classic analogue metal hat
-  hat(t, gain, pan, dur = 0.04) {
+  fmNote(layer, midi, t, gain, pan, { ratio = 1, idx = 2, decay = 0.6, attack = 0.003, idxDecay = 0.2, idxEnd = 0.1 } = {}) {
+    const ctx = this.ctx, f = mtof(midi), dur = attack + decay * 2 + 0.1;
+    const g = this.voice(layer, pan);
+    const car = this.osc('sine', f, t, dur, g);
+    const mod = ctx.createOscillator(), mg = ctx.createGain();
+    mod.frequency.value = f * ratio;
+    mg.gain.setValueAtTime(f * idx, t);
+    mg.gain.setTargetAtTime(f * idx * idxEnd, t + attack, idxDecay);
+    mod.connect(mg).connect(car.frequency);
+    mod.start(t); mod.stop(t + dur);
+    this.env(g, t, gain, attack, decay);
+  }
+
+  // A struck bar or plate: a few partials, each ringing its own length.
+  // beat adds a twin of the fundamental a few Hz away (gamelan "ombak").
+  bar(layer, f, t, gain, pan, modes, beat = 0, click = 0.4, drop = 0) {
     const ctx = this.ctx;
-    const g = this.voice('perc', pan);
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6800; hp.Q.value = 0.8;
-    const mix = ctx.createGain(); mix.gain.value = 0.5;
-    mix.connect(hp).connect(g);
-    for (const f of [410.6, 608.8, 739.2, 1045.4, 1080, 1600]) this.osc('square', f, t, dur * 2 + 0.2, mix);
-    this.env(g, t, gain, 0.001, dur);
+    const g = this.voice(layer, pan);
+    g.gain.setValueAtTime(1, t);
+    const ring = (fr, amp, dec) => {
+      if (fr > 12000) return;
+      const mg = ctx.createGain();
+      mg.connect(g);
+      const o = this.osc('sine', fr * (1 + drop), t, dec * 2 + 0.2, mg);
+      if (drop) o.frequency.setTargetAtTime(fr, t, 0.12);
+      this.env(mg, t, gain * amp, 0.001, dec);
+    };
+    for (const [ratio, amp, dec] of modes) ring(f * ratio, amp, dec);
+    if (beat) ring(f + beat, modes[0][1] * 0.85, modes[0][2]);
+    if (click) this.noiseHit(t, { type: 'bandpass', freq: Math.min(8000, f * 3), q: 1, gain: gain * click, dur: 0.012, pan, layer });
   }
 
-  snare(t, gain, pan) {
-    this.noiseHit(t, { type: 'bandpass', freq: 2100, q: 0.7, gain, dur: 0.15, pan });
-    this.noiseHit(t, { type: 'highpass', freq: 5200, q: 0.5, gain: gain * 0.5, dur: 0.09, pan });
-    const g = this.voice('perc', pan);
-    const o = this.osc('triangle', 240, t, 0.3, g);
-    o.frequency.setTargetAtTime(150, t, 0.025);
-    this.env(g, t, gain * 0.9, 0.001, 0.1);
-    this.midiNote(10, 38, gain * 3, 0.1, t);
+  marimba(layer, midi, t, gain, pan, len = 1) {
+    this.bar(layer, mtof(midi), t, gain, pan, [[1, 1, 0.5 * len], [3.93, 0.28, 0.12 * len], [9.9, 0.08, 0.04 * len]], 0, 0.35);
   }
 
-  // Plucked string (Karplus-Strong), rendered once per note and replayed.
+  gong(layer, midi, t, gain, pan, len = 1) {
+    this.bar(layer, mtof(midi), t, gain, pan, [[1, 1, 3 * len], [2.01, 0.32, 1.6 * len], [2.98, 0.14, 0.8 * len], [4.2, 0.05, 0.3 * len]], 2.4, 0.25, 0.012);
+    this.noiseHit(t, { type: 'lowpass', freq: 300, q: 1, gain: gain * 0.5, dur: 0.06, pan, layer });
+  }
+
+  // Karplus-Strong string, rendered once per note and replayed
   string(midi) {
     let b = this.strings.get(midi);
     if (!b) {
@@ -286,39 +539,37 @@ export class AudioEngine {
     return b;
   }
 
-  pluckString(midi, t, gain, pan) {
+  pluckString(layer, midi, t, gain, pan, lpf = 0, decay = 0) {
     const b = this.string(midi);
     const src = this.ctx.createBufferSource();
     src.buffer = b;
     src.playbackRate.value = b.rate;
-    const g = this.voice('egg', pan);
-    src.connect(g);
+    const g = this.voice(layer, pan);
+    if (lpf) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = lpf; lp.Q.value = 0.7;
+      src.connect(lp).connect(g);
+    } else src.connect(g);
     g.gain.setValueAtTime(gain, t);
+    if (decay) g.gain.setTargetAtTime(0, t + 0.02, decay / 4);
     src.start(t);
-    this.midiNote(3, midi, gain * 5, 0.3, t);
+    src.stop(t + 1.9);
   }
 
-  // Struck modal resonator: a few inharmonic partials, each ringing its own length.
-  modal(midi, t, gain, pan) {
-    const f = mtof(midi), ctx = this.ctx;
-    const g = this.voice('egg', pan);
-    g.gain.setValueAtTime(1, t);
-    const modes = [[1, 1, 3.4], [2.756, 0.5, 1.8], [5.404, 0.26, 1.0], [8.933, 0.12, 0.5]];
-    for (const [ratio, amp, dec] of modes) {
-      if (f * ratio > 12000) continue;
-      const mg = ctx.createGain();
-      mg.connect(g);
-      this.osc('sine', f * ratio, t, dec * 2 + 0.2, mg);
-      this.env(mg, t, gain * amp, 0.001, dec);
-    }
-    this.noiseHit(t, { type: 'bandpass', freq: Math.min(8000, f * 3), q: 1, gain: gain * 0.5, dur: 0.012, pan, layer: 'egg' });
-    this.midiNote(3, midi, gain * 6, 1.5, t);
+  kalimba(layer, midi, t, gain, pan) {
+    this.fmNote(layer, midi, t, gain, pan, { ratio: 5.02, idx: 2.2, decay: 0.7, attack: 0.003, idxDecay: 0.035, idxEnd: 0 });
   }
 
-  // Filter zap: oscillator and resonant filter falling together.
-  zap(midi, t, gain, pan, dur = 0.4, span = 6) {
+  bell(layer, midi, t, gain, pan) {
+    this.fmNote(layer, midi, t, gain, pan, { ratio: 3.5, idx: 1.6, decay: 3.6, attack: 0.002, idxDecay: 0.5, idxEnd: 0.075 });
+    const g = this.voice(layer, pan);
+    this.osc('sine', mtof(midi) * 2.76, t, 4, g);
+    this.env(g, t, gain * 0.25, 0.002, 3);
+  }
+
+  zap(layer, midi, t, gain, pan, dur = 0.4, span = 6) {
     const ctx = this.ctx, f = mtof(midi);
-    const g = this.voice('pred', pan);
+    const g = this.voice(layer, pan);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass'; lp.Q.value = 8;
     lp.frequency.setValueAtTime(Math.min(9000, f * span * 3), t);
@@ -330,19 +581,265 @@ export class AudioEngine {
       o.frequency.exponentialRampToValueAtTime(f, t + dur * 0.22);
     }
     this.env(g, t, gain, 0.003, dur);
-    this.midiNote(4, midi, 0.8, dur, t);
   }
 
-  midiNote(ch, note, vel, dur, t) {
-    if (this.midi) this.midi.note(ch, note, clamp(vel, 0.05, 1), dur, (t - this.ctx.currentTime) * 1000);
+  stab(layer, midis, t, gain, pan, dur = 0.7) {
+    const ctx = this.ctx;
+    const g = this.voice(layer, pan);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.Q.value = 3;
+    lp.frequency.setValueAtTime(260, t);
+    lp.frequency.linearRampToValueAtTime(2600, t + 0.07);
+    lp.frequency.setTargetAtTime(380, t + 0.07, dur / 3);
+    lp.connect(g);
+    for (const m of midis) {
+      this.osc('sawtooth', mtof(m), t, dur + 0.5, lp, -7);
+      this.osc('sawtooth', mtof(m), t, dur + 0.5, lp, 8);
+    }
+    this.env(g, t, gain, 0.02, dur);
   }
 
-  // ---- continuous voices --------------------------------------------------
+  // ---- role dispatch ---------------------------------------------------------
+  mel(type, layer, midi, t, gain, pan, len = 1) {
+    gain *= this.trim('mel:' + type);
+    switch (type) {
+      case 'lpg': return this.bong(layer, midi, t, gain, pan, { decay: 0.45 * len, fold: 0.36 });
+      case 'tri': return this.blip(layer, midi, t, gain, pan, 0.4 * len, 'triangle');
+      case 'pulse': return this.chipNote(layer, 'pw25', midi, t, gain, pan, 0.07 * len, 0.03 * len);
+      case 'marimba': return this.marimba(layer, midi, t, gain, pan, len);
+      case 'saron': return this.bar(layer, mtof(midi), t, gain, pan, [[1, 1, 1.4 * len], [2.76, 0.3, 0.6 * len], [5.4, 0.12, 0.25 * len]], 4, 0.3);
+      case 'fmbell': return this.fmNote(layer, midi, t, gain, pan, { ratio: 3.5, idx: 1.4, decay: 2.4 * len, attack: 0.012, idxDecay: 0.8 * len, idxEnd: 0.1 });
+      case 'string': return this.pluckString(layer, midi, t, gain, pan);
+      case 'kalimba': return this.kalimba(layer, midi, t, gain, pan);
+      case 'bell': return this.bell(layer, midi, t, gain, pan);
+      case 'modal': return this.bar(layer, mtof(midi), t, gain, pan, [[1, 1, 3.4], [2.756, 0.5, 1.8], [5.404, 0.26, 1.0], [8.933, 0.12, 0.5]], 0, 0.5);
+      case 'gong': return this.gong(layer, midi - 24, t, gain, pan, len);
+      case 'arp': {
+        const g = this.grid / 2;
+        [0, 4, 7, 12].forEach((s, i) => this.chipNote(layer, 'pw125', midi + s, t + i * g, gain, pan, g * 0.8, 0.005));
+        return;
+      }
+    }
+  }
+
+  bassVoice(midi, t, gain, pan, o) {
+    const ty = this.style.bass;
+    gain *= this.trim('bass:' + ty);
+    switch (ty) {
+      case 'lpg': return this.bong('bass', midi, t, gain, pan, { decay: o.small ? 0.22 : 0.42, fold: o.rev ? 0.62 : o.dwell ? 0.26 : 0.38, bright: o.rev ? 1.7 : 1 });
+      case 'saw': return this.sawPluck('bass', midi, t, gain, pan, o.rev ? 1.6 : 1, 0.5);
+      case 'tri': return this.chipNote('bass', 'triangle', midi, t, gain, pan, o.small ? 0.06 : 0.12, 0.01);
+      case 'upright': return this.pluckString('bass', midi, t, gain, pan, mtof(midi) * (o.rev ? 10 : 5), o.small ? 0.3 : 0.9);
+      case 'gong': return this.bar('bass', mtof(midi), t, gain, pan, [[1, 1, o.small ? 0.5 : 1.1], [2.0, 0.2, 0.4], [3.0, 0.08, 0.2]], 3, 0.3);
+      case 'fm': return this.fmNote('bass', midi, t, gain, pan, { ratio: 1, idx: o.rev ? 4 : 2.2, decay: o.small ? 0.35 : 0.7, attack: 0.006, idxDecay: 0.12, idxEnd: 0.15 });
+    }
+  }
+
+  percHit(role, t, gain, pan, key = 0) {
+    const kit = this.style.perc;
+    gain *= this.trim(kit + ':' + role);
+    switch (kit) {
+      case 'rack':
+        if (role === 'shaker') {
+          this.noiseHit(t, { type: 'bandpass', freq: 7400, q: 3, gain, dur: 0.06, pan, sweep: 5200 });
+          this.noiseHit(t + this.grid * 0.5, { type: 'bandpass', freq: 6400, q: 3, gain: gain * 0.55, dur: 0.045, pan });
+        } else if (role === 'tick') this.ping('perc', mtof(this.deg(key + 4, 6)), t, gain, pan, 0.14, 0.4);
+        else if (role === 'hat') this.hat(t, gain, pan);
+        else this.ping('perc', mtof(this.deg(key, 4)) * 1.5, t, gain, pan, 0.05, 0.8);
+        return;
+      case 'soft':
+        if (role === 'shaker') {
+          this.noiseHit(t, { type: 'bandpass', freq: 7200, q: 2.5, gain, dur: 0.07, pan });
+          this.noiseHit(t + this.grid * 0.5, { type: 'bandpass', freq: 6400, q: 2.5, gain: gain * 0.55, dur: 0.05, pan });
+        } else if (role === 'tick') this.thump('perc', mtof(this.deg(key + 4, 6)), mtof(this.deg(key + 4, 6)) * 0.97, t, gain, pan, 0.06);
+        else if (role === 'hat') this.noiseHit(t, { type: 'highpass', freq: 9000, q: 0.7, gain, dur: 0.035, pan });
+        else {
+          this.blip('perc', 80, t, gain, pan, 0.03, 'square');
+          this.noiseHit(t, { type: 'bandpass', freq: 2600, q: 3, gain: gain * 1.3, dur: 0.03, pan });
+        }
+        return;
+      case 'chip':
+        if (role === 'shaker') this.noiseHit(t, { type: 'highpass', freq: 5000, q: 0.5, gain, dur: 0.03, pan, buf: this.crunch });
+        else if (role === 'tick') this.chipSweep('perc', this.deg(key + 4, 6), this.deg(key + 4, 5), t, gain, pan, 0.05);
+        else if (role === 'hat') this.noiseHit(t, { type: 'highpass', freq: 9000, q: 0.5, gain, dur: 0.015, pan, buf: this.crunch });
+        else this.chipSweep('perc', 57, 33, t, gain, pan, 0.07);
+        return;
+      case 'hand':
+        if (role === 'shaker') this.noiseHit(t, { type: 'bandpass', freq: 5200, q: 1.2, gain, dur: 0.07, pan, attack: 0.012 });
+        else if (role === 'tick') this.ping('perc', 1150, t, gain, pan, 0.06, 0.6);
+        else if (role === 'hat') this.ping('perc', 2500, t, gain, pan, 0.05, 0.3);
+        else {
+          this.thump('perc', 190, 120, t, gain, pan, 0.18);
+          this.noiseHit(t, { type: 'bandpass', freq: 900, q: 1, gain: gain * 0.6, dur: 0.02, pan });
+        }
+        return;
+      case 'gamelan':
+        if (role === 'shaker') { this.hat(t, gain, pan, 0.08); this.noiseHit(t, { type: 'highpass', freq: 7000, q: 0.5, gain: gain * 0.4, dur: 0.06, pan }); }
+        else if (role === 'tick') this.bar('perc', mtof(this.deg(key + 4, 6)), t, gain, pan, [[1, 1, 0.3], [2.76, 0.3, 0.12]], 0, 0.2);
+        else if (role === 'hat') this.hat(t, gain, pan, 0.035);
+        else {
+          this.thump('perc', 230, 150, t, gain, pan, 0.12);
+          this.noiseHit(t, { type: 'bandpass', freq: 1200, q: 1, gain: gain * 0.6, dur: 0.015, pan });
+        }
+        return;
+      case 'air':
+        if (role === 'shaker') this.noiseHit(t, { type: 'bandpass', freq: 2500, q: 2, gain, dur: 0.2, pan, attack: 0.08, sweep: 8000 });
+        else if (role === 'tick') this.ping('perc', mtof(this.deg(key + 4, 6)), t, gain, pan, 0.6, 0);
+        else if (role === 'hat') this.noiseHit(t, { type: 'highpass', freq: 8000, q: 0.5, gain, dur: 0.1, pan, attack: 0.03 });
+        else this.thump('perc', 90, 45, t, gain, pan, 0.3);
+        return;
+    }
+  }
+
+  pumpVoice(midi, t, gain, pan) {
+    const ty = this.style.pump, f = mtof(midi);
+    gain *= this.trim('pump:' + ty);
+    switch (ty) {
+      case 'res': {
+        const ctx = this.ctx, g = this.voice('pump', pan);
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 9;
+        lp.frequency.setValueAtTime(Math.min(10000, f * 5), t);
+        lp.frequency.exponentialRampToValueAtTime(f * 1.3, t + 0.05);
+        lp.connect(g);
+        this.osc('square', f, t, 0.25, lp);
+        this.env(g, t, gain, 0.001, 0.05);
+        return;
+      }
+      case 'sine': return this.blip('pump', midi, t, gain, pan, 0.03);
+      case 'pulse': return this.chipNote('pump', 'pw125', midi, t, gain, pan, 0.03, 0.005);
+      case 'wood': return this.marimba('pump', midi, t, gain, pan, 0.3);
+      case 'metal': return this.bar('pump', f, t, gain, pan, [[1, 1, 0.25], [2.76, 0.3, 0.08]], 0, 0.15);
+      case 'glint': return this.fmNote('pump', midi, t, gain, pan, { ratio: 2.5, idx: 1, decay: 0.15, attack: 0.004, idxDecay: 0.05 });
+    }
+  }
+
+  biteVoice(kill, t, pan, pp) {
+    const ty = this.style.bite, base = this.deg(0, 3);
+    const k = this.trim('bite:' + ty);
+    switch (ty) {
+      case 'zap':
+        this.snare(t, 0.34 * k, pan);
+        if (kill) {
+          this.zap('pred', base, t, 0.14 * k, pp, 0.5, 8);
+          this.zap('pred', base - 6, t + 0.04, 0.14 * k, pp, 1.2, 4);
+          this.noiseHit(t, { type: 'lowpass', freq: 6000, q: 2, gain: 0.16 * k, dur: 0.5, pan, layer: 'pred', sweep: 200 });
+        } else this.zap('pred', base, t, 0.11 * k, pp, 0.3, 6);
+        return;
+      case 'stab':
+        this.snare(t, 0.34 * k, pan);
+        if (kill) this.stab('pred', [base, base + 6, base - 12], t, 0.2 * k, pp, 1.3);
+        else this.stab('pred', [base, this.deg(1, 3)], t, 0.13 * k, pp, 0.5);
+        return;
+      case 'chip':
+        this.noiseHit(t, { type: 'lowpass', freq: 3000, q: 0.5, gain: 0.3 * k, dur: 0.1, pan, buf: this.crunch });
+        this.chipSweep('pred', base + 24, base, t, 0.12 * k, pp, kill ? 0.35 : 0.15);
+        if (kill) this.chipSweep('pred', base + 12, base - 12, t + 0.12, 0.12 * k, pp, 0.6);
+        return;
+      case 'slap':
+        this.thump('pred', 150, 70, t, 0.35 * k, pan, 0.25);
+        this.noiseHit(t, { type: 'bandpass', freq: 1600, q: 0.8, gain: 0.3 * k, dur: 0.06, pan, layer: 'pred' });
+        if (kill) this.pluckString('pred', base - 12, t + 0.03, 0.4 * k, pp, 600, 1.2);
+        return;
+      case 'gong':
+        this.thump('pred', 210, 120, t, 0.3 * k, pan, 0.14);
+        this.hat(t, 0.15 * k, pan, 0.12, 'pred');
+        if (kill) this.gong('pred', base - 12, t + 0.02, 0.35 * k, pp, 1.2);
+        return;
+      case 'swell':
+        this.noiseHit(t, { type: 'lowpass', freq: 200, q: 3, gain: 0.25 * k, dur: 0.35, pan, layer: 'pred', attack: 0.15, sweep: 4000 });
+        this.fmNote('pred', base - 12, t, 0.25 * k, pp, { ratio: 1.5, idx: kill ? 6 : 3, decay: kill ? 1.6 : 0.6, attack: 0.02, idxDecay: 0.3 });
+        if (kill) this.fmNote('pred', base - 24, t + 0.1, 0.25 * k, pp, { ratio: 1, idx: 3, decay: 2, attack: 0.05, idxDecay: 0.6 });
+        return;
+    }
+  }
+
+  // ---- held voices --------------------------------------------------------
   padMidi(w) {
     const n = this.scale.length;
     const d = w.key + 2 * w.voiceIdx + (w.size < 0.75 ? n : 0);
     if (w.state === 'R') return w.escape ? this.deg(d, 3) - 1 : this.deg(d + 1, 3);
     return this.deg(d, 3);
+  }
+
+  makePad(w) {
+    const ctx = this.ctx, c = PADS[this.style.pad];
+    const g = ctx.createGain(); g.gain.value = 0;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = c.q; lp.frequency.value = c.cut[1];
+    const p = ctx.createStereoPanner();
+    lp.connect(g).connect(p).connect(this.bus.pad);
+    let inp = lp, pre = null;
+    if (c.fold) {
+      pre = ctx.createGain(); pre.gain.value = 0.25;
+      pre.connect(this.shaper(FOLD, '2x')).connect(lp);
+      inp = pre;
+    }
+    const f = mtof(this.padMidi(w));
+    const o1 = ctx.createOscillator(); this.setType(o1, c.o1); o1.frequency.value = f; o1.detune.value = c.c1 || 0;
+    const o2 = ctx.createOscillator(); this.setType(o2, c.o2); o2.frequency.value = f * c.r2 + (c.hz2 || 0); o2.detune.value = c.c2 || 0;
+    const l2 = ctx.createGain(); l2.gain.value = c.l2;
+    o1.connect(inp);
+    o2.connect(l2).connect(c.fold ? lp : inp);
+    const oscs = [o1, o2];
+    let mo = null, mg = null, vg = null;
+    if (c.mod) {
+      mo = ctx.createOscillator(); mo.frequency.value = f * c.mod;
+      mg = ctx.createGain(); mg.gain.value = 0;
+      mo.connect(mg); mg.connect(o1.frequency); mg.connect(o2.frequency);
+      oscs.push(mo);
+    }
+    if (c.vib) {
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 4.8 + Math.random();
+      vg = ctx.createGain(); vg.gain.value = f * c.vib;
+      lfo.connect(vg); vg.connect(o1.frequency); vg.connect(o2.frequency);
+      oscs.push(lfo);
+    }
+    oscs.forEach((o) => o.start());
+    return { c, g, lp, p, pre, o1, o2, mo, mg, vg, oscs, f, midi: -1, wob: Math.random() * 6, drift: 0 };
+  }
+
+  killPad(v, now) {
+    v.g.gain.cancelScheduledValues(now);
+    v.g.gain.setTargetAtTime(0, now, 0.15);
+    v.oscs.forEach((o) => o.stop(now + 1.2));
+    if (this.midi && v.midi >= 0) this.midi.off(1, v.midi);
+  }
+
+  makeDrone() {
+    const ctx = this.ctx, c = DRONES[this.style.hunter];
+    const g = ctx.createGain(); g.gain.value = 0;
+    const pulse = ctx.createGain(); pulse.gain.value = 0.55;
+    const filt = ctx.createBiquadFilter(); filt.type = c.ftype; filt.Q.value = c.q; filt.frequency.value = c.cut[0];
+    const pn = ctx.createStereoPanner();
+    const drive = ctx.createGain(); drive.gain.value = 0.5;
+    if (c.sat) drive.connect(this.shaper(SAT)).connect(filt);
+    else drive.connect(filt);
+    filt.connect(pulse).connect(g).connect(pn).connect(this.bus.pred);
+    const base = this.deg(0, 2);
+    const oscs = [], specs = [];
+    let vg = null;
+    if (c.vib) {
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 5.2;
+      vg = ctx.createGain(); vg.gain.value = mtof(base) * c.vib;
+      lfo.connect(vg); lfo.start();
+      oscs.push(lfo);
+    }
+    for (const [type, semi, cents, lvl, hz = 0] of c.oscs) {
+      const o = ctx.createOscillator(); this.setType(o, type);
+      o.frequency.value = mtof(base + semi) + hz; o.detune.value = cents;
+      const og = ctx.createGain(); og.gain.value = lvl;
+      o.connect(og).connect(drive);
+      if (vg) vg.connect(o.frequency);
+      o.start();
+      oscs.push(o);
+      specs.push({ o, semi, hz });
+    }
+    return { c, g, pulse, filt, pn, drive, oscs, specs, sh: 0, rand: 0 };
+  }
+
+  killDrone(v, now) {
+    v.g.gain.cancelScheduledValues(now);
+    v.g.gain.setTargetAtTime(0, now, 0.2);
+    v.oscs.forEach((o) => o.stop(now + 1.5));
   }
 
   sync(sim, dt) {
@@ -358,103 +855,67 @@ export class AudioEngine {
     for (const w of sim.worms) {
       seen.add(w.id);
       let v = this.pads.get(w.id);
-      if (!v) {
-        const g = ctx.createGain(); g.gain.value = 0;
-        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 3.2; lp.frequency.value = 700;
-        const p = ctx.createStereoPanner();
-        lp.connect(g).connect(p).connect(this.bus.pad);
-        const pre = ctx.createGain(); pre.gain.value = 0.25;
-        pre.connect(this.shaper(FOLD, '2x')).connect(lp);
-        const f = mtof(this.padMidi(w));
-        const o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = f;
-        const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f / 2;
-        const sub = ctx.createGain(); sub.gain.value = 0.4;
-        o1.connect(pre); o2.connect(sub).connect(lp);
-        o1.start(); o2.start();
-        v = { g, lp, p, pre, o1, o2, midi: -1, wob: Math.random() * 6, drift: 0 };
-        this.pads.set(w.id, v);
-      }
+      if (!v) { v = this.makePad(w); this.pads.set(w.id, v); }
+      const c = v.c, rev = w.state === 'R';
       const m = this.padMidi(w);
       if (m !== v.midi) {
-        // slew: quick snap into a reversal, slower glide everywhere else
-        const glide = w.state === 'R' ? 0.04 : 0.16;
-        v.o1.frequency.setTargetAtTime(mtof(m), now, glide);
-        v.o2.frequency.setTargetAtTime(mtof(m) / 2, now, glide);
+        const f = mtof(m), gl = c.glide ? (rev ? Math.min(0.04, c.glide) : c.glide) : 0;
+        const set = (param, val) => (gl ? param.setTargetAtTime(val, now, gl) : param.setValueAtTime(val, now));
+        set(v.o1.frequency, f);
+        set(v.o2.frequency, f * c.r2 + (c.hz2 || 0));
+        if (v.mo) set(v.mo.frequency, f * c.mod);
+        if (v.vg) v.vg.gain.setTargetAtTime(f * c.vib, now, 0.05);
+        v.f = f;
         if (this.midi) {
           if (v.midi >= 0) this.midi.off(1, v.midi);
           this.midi.on(1, m, 0.55);
         }
         v.midi = m;
       }
-      // oscillator drift, plus a wobble when a hunter is close
       v.drift = clamp(v.drift * (1 - dt * 0.2) + (Math.random() - 0.5) * dt * 14, -8, 8);
       v.wob += dt * 5.5;
-      v.o1.detune.setTargetAtTime(v.drift + w.threat * 38 * Math.sin(v.wob), now, 0.05);
+      v.o1.detune.setTargetAtTime((c.c1 || 0) + v.drift * (c.drift ?? 1) + w.threat * 38 * Math.sin(v.wob), now, 0.05);
       const wave = Math.abs(Math.sin(w.phase));
-      const rev = w.state === 'R';
-      const fold = (w.dwell ? 0.2 : 0.29) + 0.2 * wave + (rev ? (w.escape ? 0.42 : 0.26) : 0) + 0.18 * w.threat;
-      v.pre.gain.setTargetAtTime(fold, now, 0.05);
-      let gain = 0.062 * Math.pow(w.size, 0.7) * norm * this.spot(w);
+      const si = rev ? (w.escape ? 3 : 2) : w.dwell ? 0 : 1;
+      if (v.pre) {
+        const fold = (w.dwell ? 0.2 : 0.29) + 0.2 * wave + (rev ? (w.escape ? 0.42 : 0.26) : 0) + 0.18 * w.threat;
+        v.pre.gain.setTargetAtTime(fold, now, 0.05);
+      }
+      if (v.mg) v.mg.gain.setTargetAtTime((c.idx[si] * (0.6 + 0.7 * wave) + w.threat) * v.f, now, 0.05);
+      let gain = c.gain * this.trim('pad:' + this.style.pad) * Math.pow(w.size, 0.7) * norm * this.spot(w);
       gain *= 1 - 0.55 * w.threat;
       gain *= 0.72 + 0.28 * wave;
       if (w.state === 'X') gain *= 0.15;
       if (w.dead) gain = 0;
       v.g.gain.setTargetAtTime(gain, now, w.dead ? 0.5 : 0.06);
-      const cut = rev ? (w.escape ? 3600 : 2600) : w.dwell ? 650 : 1700;
-      v.lp.frequency.setTargetAtTime(cut * (0.8 + 0.4 * wave), now, 0.12);
+      v.lp.frequency.setTargetAtTime(c.cut[si] * (0.8 + 0.4 * wave), now, 0.12);
       v.p.pan.setTargetAtTime(this.pan(w.pts[NPTS >> 1].x), now, 0.1);
     }
     for (const [id, v] of this.pads) {
       if (seen.has(id)) continue;
-      v.g.gain.setTargetAtTime(0, now, 0.2);
-      v.o1.stop(now + 1.5); v.o2.stop(now + 1.5);
-      if (this.midi && v.midi >= 0) this.midi.off(1, v.midi);
+      this.killPad(v, now);
       this.pads.delete(id);
       this.tm.delete(id);
     }
 
-    // hunters
     const pseen = new Set();
     for (const p of sim.preds) {
       pseen.add(p.id);
       let v = this.drones.get(p.id);
-      if (!v) {
-        const g = ctx.createGain(); g.gain.value = 0;
-        const pulse = ctx.createGain(); pulse.gain.value = 0.55;
-        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 6.5; lp.frequency.value = 220;
-        const pn = ctx.createStereoPanner();
-        const drive = ctx.createGain(); drive.gain.value = 0.5;
-        drive.connect(this.shaper(SAT)).connect(lp).connect(pulse).connect(g).connect(pn).connect(this.bus.pred);
-        const base = this.deg(0, 2);
-        const mk = (type, m, det, lvl) => {
-          const o = ctx.createOscillator(); o.type = type; o.frequency.value = mtof(m); o.detune.value = det;
-          const og = ctx.createGain(); og.gain.value = lvl;
-          o.connect(og).connect(drive); o.start();
-          return o;
-        };
-        v = {
-          g, pulse, lp, pn, drive,
-          oscs: [mk('sawtooth', base, -11, 1), mk('sawtooth', base + 12, 9, 0.5), mk('square', base, 3, 0.35)],
-          offs: [0, 12, 0], sh: 0, rand: 0,
-        };
-        this.drones.set(p.id, v);
-      }
-      const base = this.deg(0, 2);
-      const bend = p.state === 'R' ? -2 : 0;
-      v.oscs.forEach((o, i) => o.frequency.setTargetAtTime(mtof(base + v.offs[i] + bend), now, 0.2));
+      if (!v) { v = this.makeDrone(); this.drones.set(p.id, v); }
+      const c = v.c, base = this.deg(0, 2), bend = p.state === 'R' ? -2 : 0;
+      for (const s of v.specs) s.o.frequency.setTargetAtTime(mtof(base + s.semi + bend) + s.hz, now, 0.2);
       const feeding = p.state === 'FEED';
-      // a slewed sample-and-hold keeps the filter restless
       v.sh += dt;
       if (v.sh > 0.9) { v.sh = 0; v.rand = Math.random() * 2 - 1; }
-      v.lp.frequency.setTargetAtTime(Math.max(90, 200 + 1500 * p.hunt + (feeding ? 900 : 0) + 130 * v.rand), now, 0.35);
-      v.drive.gain.setTargetAtTime(0.45 + 1.6 * p.hunt + (feeding ? 0.8 : 0), now, 0.3);
-      v.g.gain.setTargetAtTime(0.085 * (0.45 + 0.55 * p.hunt + (feeding ? 0.3 : 0)), now, 0.3);
+      v.filt.frequency.setTargetAtTime(Math.max(80, c.cut[0] + c.cut[1] * p.hunt + (feeding ? c.cut[2] : 0) + (c.sh || 0) * v.rand), now, 0.35);
+      if (c.sat) v.drive.gain.setTargetAtTime(0.45 + 1.6 * p.hunt + (feeding ? 0.8 : 0), now, 0.3);
+      v.g.gain.setTargetAtTime(c.gain * this.trim('hunter:' + this.style.hunter) * (0.45 + 0.55 * p.hunt + (feeding ? 0.3 : 0)), now, 0.3);
       v.pn.pan.setTargetAtTime(this.pan(p.head.x), now, 0.1);
     }
     for (const [id, v] of this.drones) {
       if (pseen.has(id)) continue;
-      v.g.gain.setTargetAtTime(0, now, 0.3);
-      v.oscs.forEach((o) => o.stop(now + 2));
+      this.killDrone(v, now);
       this.drones.delete(id);
     }
   }
@@ -463,10 +924,28 @@ export class AudioEngine {
     for (const v of this.pads.values()) v.midi = -1;
   }
 
+  // A short phrase that shows off the current voicing.
+  preview() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const t = this.q(1), g = this.grid, s = this.style;
+    const bassDeg = [0, this.fifth, 0, this.fifth, 1, this.fifth, 0, this.fifth];
+    bassDeg.forEach((d, i) => this.bassVoice(this.deg(d, 2), t + i * 2 * g, 0.17, (i % 2 ? 0.2 : -0.2), {}));
+    this.percHit('hat', t + g, 1, 0.4);
+    this.percHit('tick', t + 3 * g, 1, -0.4);
+    this.percHit('shaker', t + 5 * g, 1, 0.3);
+    this.percHit('knock', t + 7 * g, 1, -0.3);
+    this.percHit('hat', t + 9 * g, 1, 0.4);
+    this.percHit('tick', t + 11 * g, 1, -0.4);
+    [0, 2, 4, 2, 4, 7].forEach((d, i) => this.mel(s.twitch, 'egg', this.deg(d, 4), t + 4 * g + i * g, 0.2, -0.25));
+    this.mel(s.mel, 'pad', this.deg(4, 4), t + 2 * g, 0.12, 0.3, 1.2);
+    this.mel(s.egg, 'egg', this.deg(7, 5), t + 12 * g, 0.28, 0.25);
+    for (let i = 0; i < 8; i++) this.pumpVoice(this.deg([0, 2, 4, 1, 3, 4, 2, 5][i], 5), t + 8 * g + i * g * 0.5, 0.05, 0);
+  }
+
   // ---- events -------------------------------------------------------------
   handle(e) {
     if (!this.ctx || this.ctx.state !== 'running') return;
-    const w = e.w, n = this.scale.length;
+    const w = e.w, n = this.scale.length, s = this.style;
     const x = w ? w.pts[NPTS >> 1].x : 0;
     const pan = this.pan(x), spot = this.spot(w), norm = this.norm();
 
@@ -481,11 +960,7 @@ export class AudioEngine {
         else midi = this.deg(d, oct);
         const gain = (small ? 0.085 : 0.17) * (w.dwell ? 0.6 : 1) * norm * spot;
         const t = this.q();
-        this.bong('bass', midi, t, gain, pan, {
-          decay: small ? 0.22 : 0.42,
-          fold: e.rev ? 0.62 : w.dwell ? 0.26 : 0.38,
-          bright: e.rev ? 1.7 : 1,
-        });
+        this.bassVoice(midi, t, gain, pan, { small, rev: e.rev, dwell: w.dwell });
         this.midiNote(2, midi, gain * 4, 0.25, t);
         this.mark(1, w.hue, small ? 0.5 : 1, e.side === 'D' ? 0 : 1);
         break;
@@ -498,37 +973,23 @@ export class AudioEngine {
         if (e.to === 'T') {
           const t = this.q(), up = w.turnSide > 0 ? 1 : -1;
           const d = w.key + 2 * w.voiceIdx;
-          this.bong('pad', this.deg(d - up * 2, 5), t, 0.05 * spot, pan, { decay: 0.3, fold: 0.3 });
-          this.bong('pad', this.deg(d, 5), t + this.grid, 0.06 * spot, pan, { decay: 0.5, fold: 0.42 });
+          this.mel(s.mel, 'pad', this.deg(d - up * 2, 5), t, 0.05 * spot, pan, 0.6);
+          this.mel(s.mel, 'pad', this.deg(d, 5), t + this.grid, 0.06 * spot, pan, 1);
         }
         break;
       }
       case 'sense': {
         const t = this.q();
-        if (e.n === 'AWC') {
-          this.noiseHit(t, { type: 'bandpass', freq: 7400, q: 3, gain: 0.24 * spot, dur: 0.06, pan, sweep: 5200 });
-          this.noiseHit(t + this.grid * 0.5, { type: 'bandpass', freq: 6400, q: 3, gain: 0.13 * spot, dur: 0.045, pan });
-          this.midiNote(10, 70, 0.5, 0.05, t);
-          this.mark(2, w.hue, 0.6, 0);
-        } else if (e.n === 'AWA') {
-          this.ping('perc', mtof(this.deg(w.key + 4, 6)), t, 0.14 * spot, pan, 0.14, 0.4);
-          this.midiNote(10, 76, 0.5, 0.05, t);
-          this.mark(2, w.hue, 0.6, 1);
-        } else if (e.n === 'touch') {
-          this.hat(t, 0.3 * spot, pan);
-          this.midiNote(10, 42, 0.5, 0.05, t);
-          this.mark(2, w.hue, 0.7, 2);
-        } else if (e.n === 'nose') {
-          this.ping('perc', mtof(this.deg(w.key, 4)) * 1.5, t, 0.13 * spot, pan, 0.05, 0.8);
-          this.midiNote(10, 37, 0.5, 0.05, t);
-          this.mark(2, w.hue, 0.8, 3);
-        }
+        const role = { AWC: 'shaker', AWA: 'tick', touch: 'hat', nose: 'knock' }[e.n];
+        if (!role) return;
+        this.percHit(role, t, spot, pan, w.key);
+        this.midiNote(10, { shaker: 70, tick: 76, hat: 42, knock: 37 }[role], 0.5, 0.05, t);
+        this.mark(2, w.hue, 0.7, { shaker: 0, tick: 1, hat: 2, knock: 3 }[role]);
         break;
       }
       case 'pump': {
         if (!w.onFood || this.pumpBudget < 1) return;
         this.pumpBudget -= 1;
-        // each worm carries an 8-step loop of random notes that slowly rewrites itself
         let reg = this.tm.get(w.id);
         if (!reg) {
           reg = { i: 0, steps: Array.from({ length: 8 }, () => Math.floor(Math.random() * (n + 2))) };
@@ -536,60 +997,51 @@ export class AudioEngine {
         }
         const k = reg.i++ % 8;
         if (Math.random() < 0.06) reg.steps[k] = Math.floor(Math.random() * (n + 2));
-        const t = this.ctx.currentTime + 0.01, f = mtof(this.deg(w.key + reg.steps[k], w.size < 0.75 ? 6 : 5));
-        const ctx = this.ctx, g = this.voice('pump', pan);
-        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 9;
-        lp.frequency.setValueAtTime(Math.min(10000, f * 5), t);
-        lp.frequency.exponentialRampToValueAtTime(f * 1.3, t + 0.05);
-        lp.connect(g);
-        this.osc('square', f, t, 0.25, lp);
-        this.env(g, t, 0.05 * w.size * spot, 0.001, 0.05);
+        this.pumpVoice(this.deg(w.key + reg.steps[k], w.size < 0.75 ? 6 : 5), this.ctx.currentTime + 0.01, 0.05 * w.size * spot, pan);
         break;
       }
       case 'twitch': {
         const pat = [0, 2, 4, 7, 4, 2, 5, 3];
         for (let j = 0; j < 3; j++) {
-          const d = w.key + pat[(e.step * 3 + j) % pat.length];
-          this.pluckString(this.deg(d, 4), this.q(j), 0.22 * spot, pan);
+          const m = this.deg(w.key + pat[(e.step * 3 + j) % pat.length], 4), t = this.q(j);
+          this.mel(s.twitch, 'egg', m, t, 0.2 * spot, pan);
+          this.midiNote(3, m, 0.6, 0.3, t);
         }
         this.mark(3, 44, 0.6, 0);
         break;
       }
       case 'egg': {
-        const d = w.key + [4, 7, 9, 11][Math.floor(Math.random() * 4)];
-        this.modal(this.deg(d, 5), this.q(), 0.15 * spot, pan);
+        const m = this.deg(w.key + [4, 7, 9, 11][Math.floor(Math.random() * 4)], 5), t = this.q();
+        this.mel(s.egg, 'egg', m, t, 0.28 * spot, pan);
+        this.midiNote(3, m, 0.9, 1.5, t);
         this.mark(3, 44, 1, 1);
         break;
       }
       case 'eggPhase': {
-        if (e.on) this.pluckString(this.deg(w.key, 3), this.q(), 0.22 * spot, pan);
+        if (e.on) this.mel(s.twitch, 'egg', this.deg(w.key, 3), this.q(), 0.2 * spot, pan);
         break;
       }
       case 'food': {
-        this.bong('pad', this.deg(e.key, 5), this.q(), 0.06 * spot * norm, pan, { decay: 0.6, fold: 0.3 });
+        this.mel(s.mel, 'pad', this.deg(e.key, 5), this.q(), 0.06 * spot * norm, pan, 1.3);
         break;
       }
       case 'patch': {
         const t = this.q(), p = this.pan(e.patch.x);
-        this.bong('pad', this.deg(e.patch.key, 3), t, 0.12, p, { decay: 2.2, fold: 0.5 });
-        this.bong('pad', this.deg(e.patch.key + this.fifth, 3), t + this.grid * 2, 0.08, p, { decay: 2.2, fold: 0.4 });
+        this.mel(s.mel, 'pad', this.deg(e.patch.key, 3), t, 0.12, p, 4);
+        this.mel(s.mel, 'pad', this.deg(e.patch.key + this.fifth, 3), t + this.grid * 2, 0.08, p, 4);
         break;
       }
       case 'bite': {
         const t = this.ctx.currentTime + 0.015;
-        this.snare(t, 0.34, pan);
-        const base = this.deg(0, 3), pp = this.pan(e.p.head.x);
+        this.biteVoice(e.kill, t, pan, this.pan(e.p.head.x));
+        this.midiNote(10, 38, 0.9, 0.1, t);
+        this.midiNote(4, this.deg(0, 3), 0.8, e.kill ? 1 : 0.4, t);
         if (e.kill) {
-          this.zap(base, t, 0.14, pp, 0.5, 8);
-          this.zap(base - 12 + 6, t + 0.04, 0.14, pp, 1.2, 4);
-          this.noiseHit(t, { type: 'lowpass', freq: 6000, q: 2, gain: 0.16, dur: 0.5, pan, layer: 'pred', sweep: 200 });
           // the lost voice falls away
           const g = this.voice('pad', pan);
           const o = this.osc('triangle', mtof(this.padMidi(w) + 12), t, 1.6, g);
           o.frequency.exponentialRampToValueAtTime(mtof(this.padMidi(w) - 12), t + 1.2);
           this.env(g, t, 0.08, 0.01, 0.9);
-        } else {
-          this.zap(base, t, 0.11, pp, 0.3, 6);
         }
         this.mark(4, 4, 1, e.kill ? 1 : 0);
         break;
@@ -607,7 +1059,6 @@ export class AudioEngine {
       case 'trap': {
         const t = this.ctx.currentTime + 0.02;
         if (e.kind === 'caught') {
-          // one held, slowly folding note
           const ctx = this.ctx, f = mtof(this.deg(w.key + 2 * w.voiceIdx, 4));
           const g = this.voice('pad', pan);
           const pre = ctx.createGain();
@@ -625,10 +1076,10 @@ export class AudioEngine {
           g.gain.linearRampToValueAtTime(0.1 * spot, t + 0.4);
           g.gain.setTargetAtTime(0, t + 0.4, 8);
           this.holds.set(w.id, g);
-          this.ping('perc', 2400, t, 0.14, pan, 0.25, 0.8);
+          this.percHit('tick', t, 1.4, pan, w.key);
           this.mark(2, 275, 1, 3);
         } else if (e.kind === 'escape') {
-          for (let j = 0; j < 3; j++) this.hat(this.q(j), 0.27 - j * 0.06, pan, 0.03);
+          for (let j = 0; j < 3; j++) this.percHit('hat', this.q(j), 1 - j * 0.25, pan);
         } else {
           const g = this.holds.get(w.id);
           if (g) { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, e.kind === 'consumed' ? 1.2 : 0.15); this.holds.delete(w.id); }
@@ -642,15 +1093,15 @@ export class AudioEngine {
         break;
       }
       case 'hatch': {
-        for (let j = 0; j < 3; j++) this.ping('egg', mtof(this.deg(w.key + j * 2, 6)), this.q(j), 0.06, pan, 0.16, 0.3);
+        for (let j = 0; j < 3; j++) this.mel(s.mel, 'egg', this.deg(w.key + j * 2, 6), this.q(j), 0.06, pan, 0.4);
         this.mark(3, 140, 0.8, 2);
         break;
       }
       case 'death': {
         if (e.cause !== 'age') return;
         const t = this.q(), d = w.key + 2 * w.voiceIdx;
-        this.bong('pad', this.deg(d + 1, 4), t, 0.08, pan, { decay: 0.9, fold: 0.3 });
-        this.bong('pad', this.deg(d - 1, 4), t + this.grid * 3, 0.07, pan, { decay: 1.6, fold: 0.22 });
+        this.mel(s.mel, 'pad', this.deg(d + 1, 4), t, 0.08, pan, 2);
+        this.mel(s.mel, 'pad', this.deg(d - 1, 4), t + this.grid * 3, 0.07, pan, 3.5);
         break;
       }
     }

@@ -36,7 +36,7 @@
 <!-- guided start -->
 <section id="intro">
   <div class="card">
-    <div class="step-count" id="step-count">Step 1 of 4</div>
+    <div class="step-count" id="step-count">Step 1 of 5</div>
 
     <div class="step" data-step="0">
       <h1>Seed the plate</h1>
@@ -65,6 +65,12 @@
     </div>
 
     <div class="step" data-step="3" hidden>
+      <h1>Pick the voicing</h1>
+      <p>The instruments that play the plate. Tap one to hear a short phrase. You can switch any time in the Workshop.</p>
+      <div class="opts two" data-key="style" id="style-opts"></div>
+    </div>
+
+    <div class="step" data-step="4" hidden>
       <h1>Listen</h1>
       <p><b>Tap a worm</b> to follow it and hear it up close.<br><b>Tap bare agar</b> to drop food. Worms carry a lawn's chord with them when they leave.</p>
       <p class="quiet">Headphones help: each voice sits where its worm is on the plate. The strip along the bottom is the score being written.</p>
@@ -85,6 +91,11 @@
   </div>
   <div class="ws-body">
     <details open>
+      <summary>Voicing</summary>
+      <div class="seg grid" data-key="style" id="style-seg"></div>
+      <p class="note" id="style-hint"></p>
+    </details>
+    <details>
       <summary>Mix</summary>
       <div id="mix"></div>
     </details>
@@ -100,7 +111,7 @@
     </details>
     <details>
       <summary>Harmony</summary>
-      <div class="seg wide" data-key="mood" id="mood-seg"></div>
+      <div class="seg grid" data-key="mood" id="mood-seg"></div>
       <p class="note" id="mood-hint"></p>
     </details>
     <details>
@@ -118,7 +129,7 @@
     </details>
     <details>
       <summary>MIDI out</summary>
-      <p class="note">Send the plate to hardware or a DAW. Ch 1 chord voices, ch 2 bass, ch 3 strings and resonator, ch 4 hunter brass, ch 10 percussion.</p>
+      <p class="note">Send the plate to hardware or a DAW. Ch 1 chord voices, ch 2 bass, ch 3 egg-laying, ch 4 hunters, ch 10 percussion.</p>
       <div class="btns"><button type="button" id="midi-on">Find MIDI outputs</button></div>
       <select id="midi-port" hidden></select>
     </details>

@@ -1,5 +1,5 @@
 import { Sim, R, NPTS } from './sim.js';
-import { AudioEngine, MOODS, LAYERS } from './audio.js';
+import { AudioEngine, MOODS, LAYERS, STYLES } from './audio.js';
 import { Renderer, drawFocus } from './render.js';
 import { MidiOut } from './midi.js';
 
@@ -11,11 +11,12 @@ const noteName = (m) => NOTE[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 // ---- settings --------------------------------------------------------------
 const STORE = 'nematone.v1';
 const cfg = {
-  worms: 6, preds: 1, mood: 'tide', speed: 1, clock: 5, quant: true, bpm: 96,
+  worms: 6, preds: 1, mood: 'tide', style: 'rack', speed: 1, clock: 5, quant: true, bpm: 96,
   maxWorms: 12, autoFeed: true, autoReseed: true, master: 0.8, levels: {},
 };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* fresh start */ }
 if (!MOODS[cfg.mood]) cfg.mood = 'tide';
+if (!STYLES[cfg.style]) cfg.style = 'rack';
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) { /* private mode */ } };
 
 // ---- world -----------------------------------------------------------------
@@ -30,6 +31,7 @@ let focus = null;
 const focusState = {};
 
 audio.mood = cfg.mood;
+audio.styleId = cfg.style;
 audio.quant = cfg.quant;
 audio.bpm = cfg.bpm;
 audio.master = cfg.master;
@@ -64,7 +66,7 @@ function narrate(e) {
       else if (e.kind === 'freed') say('It tears free.');
       else if (e.kind === 'consumed') say('The fungus keeps it.');
       break;
-    case 'eggPhase': if (e.on) say('Egg-laying wakes: listen for the plucked string.'); break;
+    case 'eggPhase': if (e.on) say('Egg-laying wakes: listen for the high figure.'); break;
     case 'patch': say(`A new lawn, in ${lawnName(e.patch.key)}.`); break;
     case 'patchGone': say('A lawn is grazed bare.'); break;
     case 'death': if (e.cause === 'age') say('An old worm goes quiet.'); break;
@@ -202,6 +204,12 @@ for (const [id, m] of Object.entries(MOODS)) {
   b.innerHTML = `<b>${m.name}</b><span>${m.hint}</span>`;
   moodOpts.append(b);
 }
+for (const [id, st] of Object.entries(STYLES)) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.dataset.val = id;
+  b.innerHTML = `<b>${st.name}</b><span>${st.hint}</span>`;
+  $('#style-opts').append(b);
+}
 function paintOpts() {
   for (const box of document.querySelectorAll('.opts, .seg')) {
     const key = box.dataset.key;
@@ -215,12 +223,20 @@ function showStep() {
   $('#back').disabled = step === 0;
   $('#next').textContent = step === steps.length - 1 ? 'Begin' : 'Next';
 }
-$('#intro').addEventListener('click', (e) => {
+$('#intro').addEventListener('click', async (e) => {
   const b = e.target.closest('.opts button');
   if (!b) return;
   const key = b.parentElement.dataset.key;
-  cfg[key] = key === 'mood' ? b.dataset.val : Number(b.dataset.val);
-  if (key === 'mood') audio.mood = cfg.mood; else seed(); // the plate behind the card previews the choice
+  if (key === 'mood' || key === 'style') {
+    cfg[key] = b.dataset.val;
+    if (key === 'mood') audio.mood = cfg.mood; else audio.setStyle(cfg.style);
+    paintOpts(); paintHint(); save();
+    // audition: this tap is the gesture that lets sound start
+    try { await audio.start(); audio.preview(); } catch (err) { /* no sound yet */ }
+    return;
+  }
+  cfg[key] = Number(b.dataset.val);
+  seed(); // the plate behind the card previews the choice
   paintOpts(); save();
 });
 $('#back').addEventListener('click', () => { step = Math.max(0, step - 1); showStep(); });
@@ -269,12 +285,25 @@ for (const [id, m] of Object.entries(MOODS)) {
   b.type = 'button'; b.dataset.val = id; b.textContent = m.name;
   moodSeg.append(b);
 }
-const paintHint = () => { $('#mood-hint').textContent = MOODS[cfg.mood].hint; };
+const styleSeg = $('#style-seg');
+for (const [id, st] of Object.entries(STYLES)) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.dataset.val = id; b.textContent = st.name;
+  styleSeg.append(b);
+}
+const paintHint = () => {
+  $('#mood-hint').textContent = MOODS[cfg.mood].hint;
+  $('#style-hint').textContent = STYLES[cfg.style].hint;
+};
 $('#workshop').addEventListener('click', (e) => {
   const b = e.target.closest('.seg button');
   if (!b) return;
   const key = b.parentElement.dataset.key;
   if (key === 'mood') { cfg.mood = b.dataset.val; audio.mood = cfg.mood; audio.retune(); paintHint(); }
+  else if (key === 'style') {
+    cfg.style = b.dataset.val; audio.setStyle(cfg.style); paintHint();
+    if (running) say(`Voicing: ${STYLES[cfg.style].name}.`); else audio.preview();
+  }
   else {
     cfg[key] = Number(b.dataset.val);
     if (key === 'clock') sim.cfg.clock = cfg.clock;

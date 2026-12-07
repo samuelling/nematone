@@ -27,6 +27,10 @@ Each worm is one voice in an ensemble. Nothing is scripted: the arrangement is w
 | Food lawn | Sets the chord. Worms keep the chord of the last lawn they fed on. |
 | Position on the plate | Stereo position |
 
+## Look
+
+Night Print: a darkfield room with a cyanotype plate inside it. Worms are pale photogram silhouettes with a cyan bloom and long-exposure trails; every neuron shares one cyan hue and flares white when it fires; the hunter's ember is the only warm colour.
+
 ## Voicings
 
 The mapping above never changes; the voicing picks the instruments that play it. Choose one in the guided start (tap to hear it) or switch live in the Workshop.

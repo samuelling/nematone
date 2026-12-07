@@ -107,7 +107,11 @@ export class Worm {
     this.Lmax = (this.pred ? 138 : 108) * this.T.size;
     this.age = 0;
     this.E = o.E ?? 0.6;                // energy reserve, 0..1
-    this.layOff = 0;                    // after a bite: time left in which it will lay eggs off the lawn
+    this.shunPatch = null;              // a lawn it was bitten on and is staying off
+    this.shunT = 0;
+    this.shunN = 0;
+    this.turf = null;                   // hunters: the lawn it holds
+    this.patrolDir = Math.random() < 0.5 ? 1 : -1;
     this.ind = {
       speed: this.pred ? Math.exp(gauss() * 0.14) : this.T.speed * Math.exp(gauss() * 0.04),
       rev: Math.exp(gauss() * 0.3),
@@ -272,29 +276,26 @@ export class Worm {
     }
   }
 
-  // the chance a hunter's strike lands: a wary worm that has sensed it coming recoils in time
-  biteChance() {
-    const c = this.T.caution;
-    return 0.8 * (1 - 0.9 * (c / (c + 1)) * clamp(this.threat * 1.5, 0, 1));
-  }
-
-  // the strike missed: recoil and run
-  dodged() {
+  // A bite that does not kill. Most bites drive the worm off the lawn, and each one teaches it to
+  // stay off that lawn for longer. How long the lesson lasts is the inherited part (caution).
+  bitten(lawn, expel = true) {
     this.act[N.ASH] = 1;
-    this.fleeT = 14;
-    this.dwell = false;
-    if (this.state !== 'X') this.reverse(true);
-  }
-
-  bitten() {
-    this.act[N.ASH] = 1;
-    this.layOff = 240;   // bitten worms take to laying their eggs away from the lawn
     this.bites++;
-    this.fleeT = 35;
-    this.dwell = false;
+    if (lawn) {
+      this.shunN = (this.shunPatch === lawn ? this.shunN : 0) + 1;
+      this.shunPatch = lawn;
+      this.shunT = Math.min(600, 45 * this.T.caution * this.shunN) * (5 / this.sim.cfg.clock);
+    }
     if (this.state === 'X') return;
+    if (!expel) { this.reverse(false); return; }
+    this.fleeT = lawn ? 12 : 35;
+    this.dwell = false;
     this.reverse(true);
   }
+
+  // what this worm smells: every lawn except one it has learned to stay off
+  smell(x, y, z) { return this.sim.odor(x, y, z, this.shunT > 0 ? this.shunPatch : undefined); }
+  get shunning() { return this.shunT > 0; }
 
   die(cause) {
     if (this.dead) return;
@@ -312,7 +313,7 @@ export class Worm {
     const clock = sim.cfg.clock;
     // a larva with nothing to eat stops developing and all but stops ageing (as in L1 arrest)
     this.age += dt * (this.ageRate ?? 1) * (!this.pred && this.size < 1 && this.E <= 0 ? 0.15 : 1);
-    this.layOff = Math.max(0, this.layOff - dt);
+    if (this.shunT > 0) { this.shunT -= dt; if (this.shunT <= 0 || this.shunPatch.amount < 0.1) { this.shunT = 0; this.shunPatch = null; this.shunN = 0; } }
     this.stateT += dt;
     this.fleeT = Math.max(0, this.fleeT - dt);
     this.boostT = Math.max(0, this.boostT - dt);
@@ -334,14 +335,16 @@ export class Worm {
 
     // --- sensing ---
     const h = this.head;
-    const C = sim.odor(h.x, h.y, h.z);
+    const C = this.smell(h.x, h.y, h.z);
     const raw = (C - this.C) / dt;
     this.C = C;
     this.dC += (raw - this.dC) * Math.min(1, dt / 0.8);
 
     const patch = sim.patchAt(h.x, h.y, h.z);
     const wasOn = this.onFood;
-    this.onFood = !!patch && patch.amount > 0.08;
+    // a lawn it has been bitten off is not food to it for now
+    this.onShunned = this.shunT > 0 && patch === this.shunPatch;
+    this.onFood = !!patch && patch.amount > 0.08 && !this.onShunned;
     if (this.onFood) {
       if (!wasOn || patch !== this.patch) {
         this.patch = patch;
@@ -407,17 +410,11 @@ export class Worm {
         // area-restricted search: lots of turning just after leaving food
         // (a roamer gives up the local search sooner and runs straighter; a dweller keeps circling)
         const search = this.onFood ? 1 : (1 + (2.5 / this.T.roam) * Math.exp((-this.offFoodT * this.T.roam) / 45)) / Math.sqrt(this.T.roam);
-        // caution: a wary worm senses a hunter from further off and backs away before it is touched,
-        // and is jumpier all the time, which costs it feeding
-        const alarm = clamp(this.threat * this.T.caution, 0, 1.5);
-        const rate = this.ind.rev * Math.pow(this.T.caution, 0.25) * (1 / 22) * search * Math.exp(-0.9 * dCn) *
-          (this.dwell ? 1.5 : 1) * (1 + 2.5 * alarm);
-        if (alarm > 0.45 && this.fleeT <= 0 && chance(0.15 * alarm, dt)) {
-          this.act[N.ASH] = 1;
-          this.fleeT = 8;
-          this.dwell = false;
-          this.reverse(true);
-        } else if (chance(rate, dt)) this.reverse(false);
+        const rate = this.ind.rev * (1 / 22) * search * Math.exp(-0.9 * dCn) *
+          (this.dwell ? 1.5 : 1) * (1 + 2.5 * this.threat);
+        // nosing into a lawn it has learned to avoid: back out again
+        if (this.onShunned && chance(1.2, dt)) this.reverse(true);
+        else if (chance(rate, dt)) this.reverse(false);
         else if (this.dwell && chance(1 / 7, dt)) this.enter('P', rnd(1, 4));
         break;
       }
@@ -461,7 +458,7 @@ export class Worm {
     const sim = this.sim, L = this.L, st = this.state;
     let v = 0;
     if (st === 'F') {
-      if (this.pred) v = (0.2 + 0.1 * this.hunt) * L;
+      if (this.pred) v = (this.turf ? 0.13 + 0.17 * this.hunt : 0.22) * L;   // grazing; patrolling when roused; travelling
       else v = (this.dwell ? 0.08 : 0.27) * L * (this.fleeT > 0 ? 1.45 : 1) * (this.boostT > 0 ? 1.4 : 1);
       v *= this.ind.speed;
     } else if (st === 'T') v = 0.22 * L;
@@ -475,14 +472,22 @@ export class Worm {
       this.heading += gauss() * Math.sqrt(dt) * 0.13;
       // weathervane: curve gently up the odour gradient
       const nx = -Math.sin(this.heading), ny = Math.cos(this.heading);
-      const g = (sim.odor(h.x + nx * 12, h.y + ny * 12) - sim.odor(h.x - nx * 12, h.y - ny * 12)) / 24;
+      const g = (this.smell(h.x + nx * 12, h.y + ny * 12) - this.smell(h.x - nx * 12, h.y - ny * 12)) / 24;
       let wv = clamp(g / 0.003, -1.5, 1.5) * 0.3;
       if (this.fleeT > 0) wv *= -0.6;
-      this.heading += wv * dt;
-      if (this.pred && this.prey) {
-        const p = this.prey.pts[NPTS >> 1];
-        const want = Math.atan2(p.y - h.y, p.x - h.x);
-        this.heading += clamp(angDiff(want, this.heading), -1, 1) * 0.35 * dt;
+      const t = this.pred ? this.turf : null;
+      if (!t) this.heading += wv * dt * (this.pred ? 1.6 : 1);
+      else {
+        // a hunter holds its lawn. Roused by an adult worm on it, it patrols the thick edge;
+        // otherwise it grazes, only turning back when it nears the edge. It does not give chase.
+        const rx = h.x - t.x, ry = h.y - t.y, d = Math.hypot(rx, ry) || 1;
+        if (this.hunt > 0.25) {
+          const ring = 0.8 * t.r, pull = clamp((ring - d) / (0.35 * t.r), -1, 1);
+          const tx = (-ry / d) * this.patrolDir + (rx / d) * pull * 1.3, ty = (rx / d) * this.patrolDir + (ry / d) * pull * 1.3;
+          this.heading += clamp(angDiff(Math.atan2(ty, tx), this.heading), -1, 1) * (0.5 + 0.9 * this.hunt) * dt;
+        } else if (d > 0.72 * t.r) {
+          this.heading += clamp(angDiff(Math.atan2(-ry, -rx), this.heading), -1, 1) * 0.9 * dt;
+        }
       }
     } else if (st === 'T') {
       this.heading += this.turnRate * dt;
@@ -581,7 +586,8 @@ export class Worm {
     if (this.eggAcc >= 1 && this.eggs < 12) { this.eggAcc = 0; this.eggs++; this.E = Math.max(0, this.E - Math.min(0.06, 0.15 / clock)); }
     if (!this.eggActive) {
       const stretch = clamp(this.eggs / 6, 0, 1.6);
-      const rate = ((this.onFood || this.layOff > 0 ? 1 : 0.15) * stretch * clock) / 1200;
+      // (a worm kept off a lawn by bites lays its eggs out in the open)
+      const rate = ((this.onFood || this.shunT > 0 ? 1 : 0.15) * stretch * clock) / 1200;
       if (this.eggs > 0 && this.state !== 'X' && chance(rate, dt)) {
         this.eggActive = true;
         this.eggT = (rnd(70, 150)) / clock;
@@ -685,9 +691,10 @@ export class Sim {
     this.events.length = 0;
   }
 
-  odor(x, y) {
+  odor(x, y, _z, skip) {
     let c = 0;
     for (const p of this.patches) {
+      if (p === skip) continue;
       const dx = x - p.x, dy = y - p.y;
       c += p.amount * Math.exp(-(dx * dx + dy * dy) / (2 * p.sig * p.sig));
     }
@@ -802,19 +809,43 @@ export class Sim {
     this.events.push({ type: 'egg', w, egg });
   }
 
+  // Hunters hold lawns. Each takes the lawn it is standing on and keeps it until it is grazed out.
+  // An adult worm on that lawn rouses it to patrol the edge; larvae and other hunters do not.
+  tendTurf(dt) {
+    for (const p of this.preds) {
+      const here = this.patchAt(p.head.x, p.head.y, p.head.z);
+      if (here && here !== p.turf) { p.turf = here; this.events.push({ type: 'turf', p }); }
+      else if (p.turf && !this.patches.includes(p.turf)) p.turf = null;
+      let adult = 0;
+      if (p.turf) for (const w of this.worms) if (!w.dead && w.size >= 0.85 && !w.dauer && this.patchAt(w.head.x, w.head.y, w.head.z) === p.turf) { adult = 1; break; }
+      p.hunt += (adult - p.hunt) * Math.min(1, dt / (adult ? 0.8 : 2.5));
+      if (chance(1 / 45, dt)) p.patrolDir = -p.patrolDir;
+    }
+  }
+
+  // The chance that a contact becomes a bite. Adults are bitten to defend food: hardly at all where
+  // there is none, most where it is scarce, less as it gets plentiful. Larvae are bitten as prey:
+  // most where there is no food, less as it gets plentiful.
+  biteProb(p, w) {
+    const lawn = this.patchAt(p.head.x, p.head.y, p.head.z), A = lawn ? lawn.amount : 0;
+    if (w.L >= 64) return lawn ? clamp(0.95 - 0.7 * A, 0.25, 0.8) : 0.12;
+    return lawn ? 0.85 - 0.45 * A : 0.9;
+  }
+
   bite(p, w) {
     p.biteCool = 5;
     p.act[N.ASH] = 0; // (predator has no need of it; keeps display honest)
-    // small bodies die of a bite, big ones shrug it off: what matters is length, not age
-    const kill = Math.random() < clamp(1.6 - w.L / 40, 0, 0.85);
+    const lawn = this.patchAt(p.head.x, p.head.y, p.head.z);
+    // small bodies die of one bite, big ones survive it: what matters is length, not age
+    const kill = !w.dauer && Math.random() < clamp(1.6 - w.L / 40, 0, 0.85);
     this.stats.bites++;
     this.events.push({ type: 'bite', p, w, kill });
     if (kill) {
       this.stats.eaten++;
       w.die('eaten');
-      p.enter('FEED', 6);
+      if (!lawn || Math.random() < 0.81) p.enter('FEED', 6); else p.enter('P', 0.8);   // on a lawn it does not always bother to eat
     } else {
-      w.bitten();
+      w.bitten(lawn, Math.random() < 0.65);   // about two bites in three drive an adult off the lawn
       p.enter('P', 0.8);
     }
   }
@@ -861,17 +892,7 @@ export class Sim {
       }
       w.threat += (th - w.threat) * Math.min(1, dt / 0.5);
     }
-    for (const p of this.preds) {
-      let best = null, bd = 240;
-      if (p.shunT > 0) p.shunT -= dt;
-      for (const w of this.worms) {
-        if (w.dead || (w === p.shun && p.shunT > 0)) continue;
-        const d = Math.hypot(p.head.x - w.pts[NPTS >> 1].x, p.head.y - w.pts[NPTS >> 1].y);
-        if (d < bd) { bd = d; best = w; }
-      }
-      p.prey = best && bd < 170 ? best : null;
-      p.hunt += ((best ? clamp(1 - bd / 240, 0, 1) : 0) - p.hunt) * Math.min(1, dt / 0.8);
-    }
+    this.tendTurf(dt);
 
     for (const w of this.worms) w.step(dt);
     for (const p of this.preds) p.step(dt);
@@ -955,14 +976,14 @@ export class Sim {
       if (p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
       const h = p.head;
       outer: for (const w of all) {
-        if (w.dead || (w === p.shun && p.shunT > 0)) continue;
+        if (w.dead) continue;
         const lim = (p.W + w.W) * 1.15;
         for (let j = 0; j < NPTS; j += 2) {
           const q = w.pts[j];
           if (Math.abs(q.x - h.x) < lim && Math.hypot(q.x - h.x, q.y - h.y) < lim) {
-            p.biteCool = 2;
-            if (Math.random() < w.biteChance()) this.bite(p, w);
-            else if (!w.pred) { p.biteCool = 6; p.shun = w; p.shunT = 25; w.dodged(); }   // a hunter that misses moves on
+            // contact is only a chance to bite; whether it does depends on the food it stands on
+            p.biteCool = 3;
+            if (!w.pred && Math.random() < this.biteProb(p, w)) this.bite(p, w);
             break outer;
           }
         }

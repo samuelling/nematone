@@ -114,7 +114,7 @@ Wild *C. elegans* are almost entirely self-fertilising, and a food patch is usua
 | --- | --- | --- |
 | Body size | Larger worms outgrow the size a bite can kill sooner; they take longer to build, eat more and lay fewer eggs | Larvae die from one bite, adults rarely do ([Quach & Chalasani 2022](https://doi.org/10.1016/j.cub.2022.02.033)). Heritable size differences of this magnitude, and their costs, are assumed |
 | Speed | Faster crawling; costs energy by the square | Assumed |
-| Caution | Senses a hunter from further off, backs away early and dodges more strikes; jumpier, so it feeds less | *C. elegans* does avoid *Pristionchus*; heritable differences in how much are assumed |
+| Caution | How long a bitten worm stays off the lawn it was bitten on. Wary lines give up food; bold lines go back and are bitten again | Bitten adults leave the lawn and, with repeated bites, come to avoid it ([Quach & Chalasani 2022](https://doi.org/10.1016/j.cub.2022.02.033)); heritable differences in how long are assumed |
 | Roaming | Roamers leave lawns and search wider; dwellers stay and feed more efficiently | Roaming and dwelling are real states and wild strains differ in foraging; the size of the difference is assumed |
 
 Food matters through hunger: a worm with an empty gut stops growing and stops making eggs, and a starved larva all but stops ageing, as in L1 arrest. Hunger does not kill. Hunters matter through larvae eaten and through adults driven off the lawn; a bitten adult lays its eggs away from the lawn for a while, as the real ones do ([Pribadi et al. 2023](https://doi.org/10.7554/eLife.83957)).
@@ -124,23 +124,26 @@ Food matters through hunger: a worm with an empty gut stops growing and stops ma
 - **Food**: scarce, plenty, rich.
 - **New mutations**: None (the realistic setting: over a few dozen generations real change comes from which lines win), or Slow / Fast, which add variation at every birth far quicker than real mutation so traits keep moving.
 
+**The hunters.** *Pristionchus pacificus* here behaves as described by [Quach & Chalasani (2022)](https://doi.org/10.1016/j.cub.2022.02.033). It prefers bacteria to prey, so each hunter takes a lawn, grazes it and keeps it until it is grazed out. An adult worm on its lawn rouses it to patrol the edge. It bites on contact and never gives chase. Adults are bitten to defend the food: hardly at all off a lawn, most on a thin lawn, less on a rich one. Larvae are bitten as prey, most where there is no food. A small body dies of one bite; an adult survives, about two bites in three drive it off the lawn, and each bite makes it stay away longer and lay its eggs in the open. The pattern is the paper's; the probabilities and time scales are mine.
+
 What the model actually does. I tested each trait head to head: two versions of one trait (turned up and turned down) in equal numbers, 12 plates of 24 worms, 90 minutes at the default life clock. The numbers are the turned-up version's share of the colony at the end; 50% means no selection, and the uncertainty is about ±10 points.
 
-| Trait (turned up) | Plenty of food | Plenty, 3 hunters | Scarce food |
-| --- | --- | --- | --- |
-| Large body | 34% | 51% | 28% |
-| Fast | 41% | 14% | 25% |
-| Wary | 48% | 42% | 52% |
-| Roamer | 27% | 24% | 39% |
+| Trait (turned up) | Plenty, no hunters | Plenty, 1 hunter | Plenty, 3 hunters | Scarce, no hunters |
+| --- | --- | --- | --- | --- |
+| Large body | 34% | 31% | 69% | 28% |
+| Fast | 41% | 16% | 13% | 25% |
+| Wary | no effect without bites | 42% | 53% | no effect without bites |
+| Roamer | 27% | 31% | 36% | 39% |
 
-- Hunters select hard against speed. Fast worms run short of energy when harassed, grow more slowly and spend longer at a size a bite can kill.
+- Hunters select hard against speed, even one of them. Fast worms burn more and, probably, cross the patrolled edge of a lawn more often.
+- Body size flips with hunting pressure. With one hunter there is a free lawn and small bodies still win; with three, every lawn is held and large bodies win.
 - Scarce food favours slow, small, thrifty lines.
-- Dwellers beat roamers when food is plentiful; less clearly when it is scarce.
-- Hunters seem to cancel the small-body advantage, but that difference is within the noise.
-- Caution breaks even: wary worms take about half the bites and lose as much in feeding.
+- Dwellers beat roamers throughout, least clearly when food is scarce.
+- Caution makes no measurable difference. Wary lines take about a quarter fewer bites, and it changes nothing that counts.
+- Hunters now thin a colony much less than they hungered it: with three, worms spend about a third as much time on food. That is the paper's point too: the bites are mostly about keeping competitors off the bacteria.
 - Colonies of 10 or so are dominated by chance. That is true of real ones too.
 
-Known departures from nature: the hunters pursue nearby worms, whereas real *P. pacificus* hold a lawn and bite what crosses it; the life clock compresses a three-day generation into minutes without speeding up crawling, so at the 20× clock larvae outgrow hunters before being found and predation matters less (use plate speed, which scales everything together); and the cap on colony size is a device, not biology.
+Known departures from nature: bite probabilities, avoidance times and the body length at which a bite stops being fatal are my numbers; the life clock compresses a three-day generation into minutes without speeding up crawling, so at the 20× clock larvae outgrow hunters sooner (use plate speed, which scales everything together); and the cap on colony size is a device, not biology.
 
 *Pristionchus* shares rotting fruit, stems and compost with *Caenorhabditis* ([Félix et al. 2018](https://doi.org/10.1371/journal.pone.0200851)), so hunters turn up in those homes. They are not known from snails or slugs, where *C. elegans* is a gut passenger ([Petersen et al. 2015](https://doi.org/10.1186/s12898-015-0050-z)), so the snail and slug homes have none.
 

@@ -227,7 +227,7 @@ export class Worm3 extends Worm {
     const sim = this.sim, L = this.L, st = this.state;
     let v = 0;
     if (st === 'F') {
-      if (this.pred) v = (0.2 + 0.1 * this.hunt) * L;
+      if (this.pred) v = (this.turf ? 0.13 + 0.17 * this.hunt : 0.22) * L;
       else v = (this.dwell ? 0.08 : 0.27) * L * (this.fleeT > 0 ? 1.45 : 1) * (this.boostT > 0 ? 1.4 : 1);
       v *= this.ind.speed;
       if (this.dauer) v *= 0.8;
@@ -252,20 +252,31 @@ export class Worm3 extends Worm {
       this.D = add(mul(this.D, Math.cos(a)), mul(cross(this.dir, this.D), Math.sin(a)));
       // weathervane up the odour gradient
       const e = 12, g = V(
-        sim.odor(h.x + e, h.y, h.z) - sim.odor(h.x - e, h.y, h.z),
-        sim.odor(h.x, h.y + e, h.z) - sim.odor(h.x, h.y - e, h.z),
-        sim.odor(h.x, h.y, h.z + e) - sim.odor(h.x, h.y, h.z - e),
+        this.smell(h.x + e, h.y, h.z) - this.smell(h.x - e, h.y, h.z),
+        this.smell(h.x, h.y + e, h.z) - this.smell(h.x, h.y - e, h.z),
+        this.smell(h.x, h.y, h.z + e) - this.smell(h.x, h.y, h.z - e),
       );
       const gp = sub(g, mul(this.dir, dot(g, this.dir)));
       const gm = len(gp) / (2 * e);
       const climb = this.dauer && this.wantsRide();
-      if (gm > 1e-7 && !climb) {
+      const turf = this.pred ? this.turf : null;
+      if (gm > 1e-7 && !climb && !turf) {
         let k = clamp(gm / 0.003, 0, 1.5) * 0.3;
         if (this.fleeT > 0) k *= -0.6;
         this.dir = norm(add(this.dir, mul(norm(gp), k * dt)));
       }
       if (climb) this.dir = norm(add(this.dir, mul(sim.hab.gradOuter(h), 0.35 * dt)));   // climb toward the skin
-      if (this.pred && this.prey) this.dir = norm(add(this.dir, mul(norm(sub(this.prey.mid, h)), 0.35 * dt)));
+      if (turf) {
+        // a hunter holds its bloom: roused by an adult worm in it, it patrols the outer shell;
+        // otherwise it grazes and only turns back near the edge. It does not give chase.
+        const rv = sub(h, V(turf.x, turf.y, turf.z)), d = len(rv) || 1, rn = mul(rv, 1 / d);
+        if (this.hunt > 0.25) {
+          if (!this.patrolAxis) this.patrolAxis = randUnit();
+          const tan = cross(this.patrolAxis, rn), pull = clamp((0.8 * turf.r - d) / (0.35 * turf.r), -1, 1);
+          const want = norm(add(mul(tan, this.patrolDir), mul(rn, pull * 1.3)));
+          this.dir = norm(add(this.dir, mul(want, (0.5 + 0.9 * this.hunt) * dt)));
+        } else if (d > 0.72 * turf.r) this.dir = norm(add(this.dir, mul(rn, -0.9 * dt)));
+      }
       this.orthoD();
     } else if (st === 'T') {
       const a = this.turnRate * dt, c = Math.cos(a), s = Math.sin(a);
@@ -433,9 +444,10 @@ export class Sim3 {
     this.events.push({ type: 'newFruit', n: riders.length, first, fruitNo: this.fruitNo, hab });
   }
 
-  odor(x, y, z = 0) {
+  odor(x, y, z = 0, skip) {
     let c = 0;
     for (const p of this.patches) {
+      if (p === skip) continue;
       const dx = x - p.x, dy = y - p.y, dz = z - p.z;
       c += p.amount * Math.exp(-(dx * dx + dy * dy + dz * dz) / (2 * p.sig * p.sig));
     }
@@ -522,22 +534,6 @@ export class Sim3 {
     this.eggs.push(egg);
     this.stats.eggs++;
     this.events.push({ type: 'egg', w, egg });
-  }
-
-  bite(p, w) {
-    p.biteCool = 5;
-    // dauers are sealed in a tough cuticle: bitten, but not eaten
-    const kill = !w.dauer && Math.random() < clamp(1.6 - w.L / 40, 0, 0.85);
-    this.stats.bites++;
-    this.events.push({ type: 'bite', p, w, kill });
-    if (kill) {
-      this.stats.eaten++;
-      w.die('eaten');
-      p.enter('FEED', 6);
-    } else {
-      w.bitten();
-      p.enter('P', 0.8);
-    }
   }
 
   // An isopod walks over the skin, steering toward waiting dauers. Nictating
@@ -680,17 +676,7 @@ export class Sim3 {
       if (!w.dead && w.state !== 'N') for (const p of this.preds) th = Math.max(th, clamp(1 - len(sub(p.head, w.mid)) / 190, 0, 1));
       w.threat += (th - w.threat) * Math.min(1, dt / 0.5);
     }
-    for (const p of this.preds) {
-      let best = null, bd = 240;
-      if (p.shunT > 0) p.shunT -= dt;
-      for (const w of this.worms) {
-        if (w.dead || w.state === 'N' || (w === p.shun && p.shunT > 0)) continue;
-        const d = len(sub(p.head, w.mid));
-        if (d < bd) { bd = d; best = w; }
-      }
-      p.prey = best && bd < 170 ? best : null;
-      p.hunt += ((best ? clamp(1 - bd / 240, 0, 1) : 0) - p.hunt) * Math.min(1, dt / 0.8);
-    }
+    this.tendTurf(dt);
 
     // crowding and hunger: larvae become dauers; adults starve
     const live = this.liveCount();
@@ -754,13 +740,12 @@ export class Sim3 {
       if (p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
       const h = p.head;
       outer: for (const w of all) {
-        if (w.dead || w.state === 'N' || (w === p.shun && p.shunT > 0)) continue;
+        if (w.dead || w.state === 'N') continue;
         const lim = (p.W + w.W) * 1.15;
         for (let j = 0; j < NPTS; j += 2) {
           if (len(sub(w.pts[j], h)) < lim) {
-            p.biteCool = 2;
-            if (Math.random() < w.biteChance()) this.bite(p, w);
-            else if (!w.pred) { p.biteCool = 6; p.shun = w; p.shunT = 25; w.dodged(); }
+            p.biteCool = 3;
+            if (!w.pred && Math.random() < this.biteProb(p, w)) this.bite(p, w);
             break outer;
           }
         }
@@ -805,4 +790,6 @@ export class Sim3 {
   }
 }
 Sim3.prototype.traitStats = Sim.prototype.traitStats;
+// hunters hold blooms here exactly as they hold lawns in the dish (dauers are bitten but, sealed in their cuticle, not eaten)
+for (const k of ['tendTurf', 'biteProb', 'bite']) Sim3.prototype[k] = Sim.prototype[k];
 Object.defineProperty(Sim3.prototype, 'foodScale', { get() { return 2.2 * (this.cfg.food ?? 1); } });   // blooms last long enough to raise a brood on, now that eggs are made from food

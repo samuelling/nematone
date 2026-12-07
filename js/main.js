@@ -293,6 +293,7 @@ function narrate(e) {
   switch (e.type) {
     case 'bite': say(e.kill ? 'A larva is taken.' : 'Bitten. It bolts from the lawn.'); break;
     case 'hatch': say('An egg hatches. A new, higher voice.'); break;
+    case 'turf': say('A hunter takes a lawn and holds it.'); break;
     case 'trap':
       if (e.kind === 'caught') say('Snared in a fungal ring. One held note.');
       else if (e.kind === 'freed') say('It tears free.');

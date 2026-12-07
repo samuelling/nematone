@@ -69,16 +69,47 @@ export const MOTOR = [
 
 let WORM_HUES = [188, 262, 140, 44, 318, 210, 96, 20, 286, 168, 64, 340];
 
+// ---- heredity ----------------------------------------------------------------
+// Four heritable traits, each a log-multiplier around 0 (the founders' average).
+// The worms self-fertilise, so an egg carries its one parent's values, nudged by mutation.
+// Nothing here says which value is best: each one pays for itself differently
+// depending on how much food there is and who is hunting.
+export const GENES = [
+  { id: 'size', name: 'Body size', lo: 'small', hi: 'large', span: 0.3 },
+  { id: 'speed', name: 'Speed', lo: 'slow', hi: 'fast', span: 0.45 },
+  { id: 'caution', name: 'Caution', lo: 'bold', hi: 'wary', span: 1.1 },
+  { id: 'roam', name: 'Roaming', lo: 'dweller', hi: 'roamer', span: 1.1 },
+];
+const ZERO_GENES = { size: 0, speed: 0, caution: 0, roam: 0 };
+// Founders differ, as wild isolates do. Each founds a line: a clone, bar mutation.
+export function founderGenes() {
+  const g = {};
+  for (const G of GENES) g[G.id] = clamp(gauss() * 0.3 * G.span, -G.span, G.span);
+  return g;
+}
+export function inherit(parent, mutation) {
+  const g = {};
+  for (const G of GENES) g[G.id] = clamp((parent?.[G.id] ?? 0) + gauss() * mutation * G.span, -G.span, G.span);
+  return g;
+}
+
 export class Worm {
   constructor(sim, o = {}) {
     this.sim = sim;
     this.id = sim.nextId++;
     this.pred = o.kind === 'pristionchus';
     this.size = o.size ?? 1;
-    this.Lmax = this.pred ? 138 : 108;
+    this.genes = this.pred ? ZERO_GENES : (o.genes || founderGenes());
+    this.line = this.pred ? -1 : (o.line ?? sim.nextLine++);   // which founder this worm descends from
+    this.gen = o.gen ?? 0;              // generations since the founders
+    const g = this.genes;
+    this.T = { size: Math.exp(g.size), speed: Math.exp(g.speed), caution: Math.exp(g.caution), roam: Math.exp(g.roam) };
+    this.Lmax = (this.pred ? 138 : 108) * this.T.size;
     this.age = 0;
+    this.E = o.E ?? 0.6;                // energy reserve, 0..1
+    this.layOff = 0;                    // after a bite: time left in which it will lay eggs off the lawn
     this.ind = {
-      speed: Math.exp(gauss() * 0.14),
+      speed: this.pred ? Math.exp(gauss() * 0.14) : this.T.speed * Math.exp(gauss() * 0.04),
       rev: Math.exp(gauss() * 0.3),
       amp: rnd(0.9, 1.08),
       ventral: Math.random() < 0.5 ? 1 : -1,
@@ -156,6 +187,7 @@ export class Worm {
   get head() { return this.pts[NPTS - 1]; }
   get tail() { return this.pts[0]; }
   get adult() { return this.size >= 1; }
+  get fed() { return clamp(this.E / 0.35, 0, 1); }   // how well fed: gates growth and eggs
 
   emit(type, extra) {
     this.sim.events.push(Object.assign({ type, w: this }, extra));
@@ -240,8 +272,23 @@ export class Worm {
     }
   }
 
+  // the chance a hunter's strike lands: a wary worm that has sensed it coming recoils in time
+  biteChance() {
+    const c = this.T.caution;
+    return 0.8 * (1 - 0.9 * (c / (c + 1)) * clamp(this.threat * 1.5, 0, 1));
+  }
+
+  // the strike missed: recoil and run
+  dodged() {
+    this.act[N.ASH] = 1;
+    this.fleeT = 14;
+    this.dwell = false;
+    if (this.state !== 'X') this.reverse(true);
+  }
+
   bitten() {
     this.act[N.ASH] = 1;
+    this.layOff = 240;   // bitten worms take to laying their eggs away from the lawn
     this.bites++;
     this.fleeT = 35;
     this.dwell = false;
@@ -263,7 +310,9 @@ export class Worm {
     const sim = this.sim;
     if (this.dead) { this.deadT += dt; return; }
     const clock = sim.cfg.clock;
-    this.age += dt * (this.ageRate ?? 1);
+    // a larva with nothing to eat stops developing and all but stops ageing (as in L1 arrest)
+    this.age += dt * (this.ageRate ?? 1) * (!this.pred && this.size < 1 && this.E <= 0 ? 0.15 : 1);
+    this.layOff = Math.max(0, this.layOff - dt);
     this.stateT += dt;
     this.fleeT = Math.max(0, this.fleeT - dt);
     this.boostT = Math.max(0, this.boostT - dt);
@@ -276,7 +325,8 @@ export class Worm {
     // growth and ageing (elegans only)
     if (!this.pred) {
       if (this.size < 1 && !this.dauer) {
-        this.size = Math.min(1, this.size + (dt * 0.72 * clock) / 1200);
+        // a bigger body takes longer to build, and nothing grows on an empty gut
+        this.size = Math.min(1, this.size + ((dt * 0.72 * clock) / 1200) * this.fed / Math.pow(this.T.size, 0.7));
         if (this.size >= 1) this.emit('adult');
       }
       if (this.age > this.ind.life / clock) { this.die('age'); return; }
@@ -301,7 +351,7 @@ export class Worm {
         }
       }
       this.offFoodT = 0;
-      patch.amount -= (sim.eatRate ?? 0.001) * this.size * dt * (this.pred ? 0.5 : 1);
+      patch.amount -= ((sim.eatRate ?? 0.001) * this.size * this.T.size * this.T.size * dt * (this.pred ? 0.5 : 1)) / sim.foodScale;
     } else {
       this.offFoodT += dt;
     }
@@ -318,6 +368,16 @@ export class Worm {
       rate = this.onFood ? (this.dwell ? 4.3 : 3.2) : 0.5;
       if (this.state === 'R' || this.state === 'X') rate *= 0.15;
       if (this.dauer || this.state === 'N') rate = 0;
+      else {
+        // energy: what the pharynx takes in from this lawn, less what moving costs.
+        // Speed is paid for by the square; dwelling and pausing are cheap.
+        const lawn = this.onFood ? patch.amount / (patch.amount + 0.3) : 0;
+        const intake = (rate / 4.3) * lawn * 2.6;
+        const burn = 0.25 + 0.3 * this.T.speed * this.T.speed * (this.dwell ? 0.45 : 1) * (this.state === 'P' ? 0.3 : 1);
+        // (in plate seconds, not life-clock time: a worm crawls no faster when its life is sped up)
+        // Hunger does not kill here: it stops growth and egg-making, which is how scarcity selects.
+        this.E = clamp(this.E + ((intake - burn) * dt) / 110, 0, 1);
+      }
     }
     this.pumpAcc += rate * dt;
     if (this.pumpAcc >= 1) {
@@ -332,8 +392,12 @@ export class Worm {
   decide(dt) {
     // roaming vs dwelling: serotonin (NSM) holds the worm on food, PDF sends it off
     if (this.onFood && this.fleeT <= 0) {
-      if (!this.dwell && chance(1 / 12, dt)) this.dwell = true;
-      else if (this.dwell && chance(1 / 70, dt)) this.dwell = false;
+      // the roaming trait tilts this switch; everyone gives up sooner on a thinning lawn
+      const thin = this.patch ? 1 + 4 * Math.max(0, 0.35 - this.patch.amount) / 0.35 : 1;
+      // and a hungry worm settles faster and stays longer
+      const hungry = 1 - this.fed;
+      if (!this.dwell && chance(((1 + 3 * hungry) / 12) / this.T.roam, dt)) this.dwell = true;
+      else if (this.dwell && chance((this.T.roam * thin * (1 - 0.6 * hungry)) / 70, dt)) this.dwell = false;
     } else if (this.dwell && chance(1 / 2, dt)) this.dwell = false;
 
     switch (this.state) {
@@ -341,10 +405,19 @@ export class Worm {
         let dCn = clamp(this.dC / 0.06, -2, 2);
         if (this.fleeT > 0) dCn = -dCn * 0.5;
         // area-restricted search: lots of turning just after leaving food
-        const search = this.onFood ? 1 : 1 + 2.5 * Math.exp(-this.offFoodT / 45);
-        const rate = this.ind.rev * (1 / 22) * search * Math.exp(-0.9 * dCn) *
-          (this.dwell ? 1.5 : 1) * (1 + 2.5 * this.threat);
-        if (chance(rate, dt)) this.reverse(false);
+        // (a roamer gives up the local search sooner and runs straighter; a dweller keeps circling)
+        const search = this.onFood ? 1 : (1 + (2.5 / this.T.roam) * Math.exp((-this.offFoodT * this.T.roam) / 45)) / Math.sqrt(this.T.roam);
+        // caution: a wary worm senses a hunter from further off and backs away before it is touched,
+        // and is jumpier all the time, which costs it feeding
+        const alarm = clamp(this.threat * this.T.caution, 0, 1.5);
+        const rate = this.ind.rev * Math.pow(this.T.caution, 0.25) * (1 / 22) * search * Math.exp(-0.9 * dCn) *
+          (this.dwell ? 1.5 : 1) * (1 + 2.5 * alarm);
+        if (alarm > 0.45 && this.fleeT <= 0 && chance(0.15 * alarm, dt)) {
+          this.act[N.ASH] = 1;
+          this.fleeT = 8;
+          this.dwell = false;
+          this.reverse(true);
+        } else if (chance(rate, dt)) this.reverse(false);
         else if (this.dwell && chance(1 / 7, dt)) this.enter('P', rnd(1, 4));
         break;
       }
@@ -503,11 +576,12 @@ export class Worm {
   // Inside the active phase the vulval muscles twitch, and some twitches
   // release an egg. Eggs waiting in the uterus make the active phase likelier.
   eggLaying(dt, clock) {
-    this.eggAcc += (dt * clock) / 150;
-    if (this.eggAcc >= 1 && this.eggs < 12) { this.eggAcc = 0; this.eggs++; }
+    // eggs are made from food: none on an empty gut, and a big worm's big eggs come slower
+    this.eggAcc += ((dt * clock) / 150) * this.fed / Math.pow(this.T.size, 0.8);
+    if (this.eggAcc >= 1 && this.eggs < 12) { this.eggAcc = 0; this.eggs++; this.E = Math.max(0, this.E - Math.min(0.06, 0.15 / clock)); }
     if (!this.eggActive) {
       const stretch = clamp(this.eggs / 6, 0, 1.6);
-      const rate = ((this.onFood ? 1 : 0.15) * stretch * clock) / 1200;
+      const rate = ((this.onFood || this.layOff > 0 ? 1 : 0.15) * stretch * clock) / 1200;
       if (this.eggs > 0 && this.state !== 'X' && chance(rate, dt)) {
         this.eggActive = true;
         this.eggT = (rnd(70, 150)) / clock;
@@ -554,13 +628,33 @@ export class Worm {
 
 export class Sim {
   constructor(cfg = {}) {
-    this.cfg = Object.assign({ maxWorms: 10, clock: 5, autoFeed: true, autoReseed: true }, cfg);
+    this.cfg = Object.assign({ maxWorms: 10, clock: 5, autoFeed: true, autoReseed: true, mutation: 0, food: 1 }, cfg);
     this.reset();
+  }
+
+  // how far a lawn goes: the Food setting (scarce 0.45, plenty 1, rich 2) on top of a base
+  // chosen so that "plenty" keeps a full plate fed with only the odd lean spell
+  get foodScale() { return 1.6 * (this.cfg.food ?? 1); }
+
+  // the population's traits right now: mean and spread of each, and how many generations in
+  traitStats() {
+    const live = this.worms.filter((w) => !w.dead);
+    const out = { n: live.length, gen: 0, lines: new Set(live.map((w) => w.line)).size, founded: this.nextLine };
+    for (const G of GENES) {
+      let m = 0, v = 0;
+      for (const w of live) m += w.genes[G.id];
+      m = live.length ? m / live.length : 0;
+      for (const w of live) v += (w.genes[G.id] - m) ** 2;
+      out[G.id] = { mean: m, sd: live.length ? Math.sqrt(v / live.length) : 0 };
+    }
+    for (const w of live) out.gen += w.gen / live.length;
+    return out;
   }
 
   reset() {
     this.time = 0;
     this.nextId = 0;
+    this.nextLine = 0;
     this.worms = [];   // C. elegans
     this.preds = [];   // Pristionchus
     this.eggs = [];
@@ -701,6 +795,7 @@ export class Sim {
     const egg = {
       id: this.nextId++, x: p.x + rnd(-4, 4), y: p.y + rnd(-4, 4), t: 0, rot: rnd(TAU),
       fertile, hatch: rnd(330, 420), key: w.key, hue: w.hue,
+      genes: inherit(w.genes, this.cfg.mutation), gen: w.gen + 1, line: w.line,
     };
     this.eggs.push(egg);
     this.stats.eggs++;
@@ -710,7 +805,8 @@ export class Sim {
   bite(p, w) {
     p.biteCool = 5;
     p.act[N.ASH] = 0; // (predator has no need of it; keeps display honest)
-    const kill = w.size < 0.62 && Math.random() < 0.5;
+    // small bodies die of a bite, big ones shrug it off: what matters is length, not age
+    const kill = Math.random() < clamp(1.6 - w.L / 40, 0, 0.85);
     this.stats.bites++;
     this.events.push({ type: 'bite', p, w, kill });
     if (kill) {
@@ -730,15 +826,16 @@ export class Sim {
     // lawns regrow slowly and thin out when grazed
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const p = this.patches[i];
-      p.amount += 0.004 * p.amount * (1 - p.amount) * dt;
-      if (p.amount < 0.05) {
+      p.amount += 0.004 * this.foodScale * p.amount * (1 - p.amount) * dt;
+      if (p.amount < 0.1) {   // grazed out (a worm cannot feed below 0.08, so a lawn must not linger there)
         this.patches.splice(i, 1);
         this.events.push({ type: 'patchGone', patch: p });
       }
     }
-    if (this.cfg.autoFeed && this.patches.length < 2) {
+    const food = this.foodScale;
+    if (this.cfg.autoFeed && this.patches.length < (food > 2.4 ? 3 : 2)) {
       this.feedT += dt;
-      if (this.feedT > 14) {
+      if (this.feedT > 14 / food) {
         this.feedT = 0;
         for (let tries = 0; tries < 20; tries++) {
           const a = rnd(TAU), r = rnd(60, R - 150), x = Math.cos(a) * r, y = Math.sin(a) * r;
@@ -766,8 +863,9 @@ export class Sim {
     }
     for (const p of this.preds) {
       let best = null, bd = 240;
+      if (p.shunT > 0) p.shunT -= dt;
       for (const w of this.worms) {
-        if (w.dead) continue;
+        if (w.dead || (w === p.shun && p.shunT > 0)) continue;
         const d = Math.hypot(p.head.x - w.pts[NPTS >> 1].x, p.head.y - w.pts[NPTS >> 1].y);
         if (d < bd) { bd = d; best = w; }
       }
@@ -857,13 +955,14 @@ export class Sim {
       if (p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
       const h = p.head;
       outer: for (const w of all) {
-        if (w.dead) continue;
+        if (w.dead || (w === p.shun && p.shunT > 0)) continue;
         const lim = (p.W + w.W) * 1.15;
         for (let j = 0; j < NPTS; j += 2) {
           const q = w.pts[j];
           if (Math.abs(q.x - h.x) < lim && Math.hypot(q.x - h.x, q.y - h.y) < lim) {
             p.biteCool = 2;
-            if (Math.random() < 0.65) this.bite(p, w);
+            if (Math.random() < w.biteChance()) this.bite(p, w);
+            else if (!w.pred) { p.biteCool = 6; p.shun = w; p.shunT = 25; w.dodged(); }   // a hunter that misses moves on
             break outer;
           }
         }
@@ -876,7 +975,7 @@ export class Sim {
       e.t += dt;
       if (e.fertile && e.t > e.hatch / clock) {
         this.eggs.splice(i, 1);
-        const w = this.addWorm({ x: e.x, y: e.y, size: 0.28, key: e.key });
+        const w = this.addWorm({ x: e.x, y: e.y, size: 0.28, key: e.key, genes: e.genes, gen: e.gen, line: e.line });
         this.stats.born++;
         this.events.push({ type: 'hatch', w });
       } else if (!e.fertile && e.t > 90) this.eggs.splice(i, 1);

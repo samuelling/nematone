@@ -1,4 +1,4 @@
-import { Sim, R, NPTS } from './sim.js';
+import { Sim, R, NPTS, GENES } from './sim.js';
 import { AudioEngine, MOODS, LAYERS, STYLES } from './audio.js';
 import { Renderer, drawFocus } from './render.js';
 import { MidiOut } from './midi.js';
@@ -13,17 +13,20 @@ const noteName = (m) => NOTE[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 const STORE = 'nematone.v1';
 const cfg = {
   world: 'dish', habitat: 'apple', journey: 'wander', worms: 6, preds: 1, mood: 'tide', style: 'rack', speed: 1, clock: 5, quant: true, bpm: 96,
-  maxWorms: 12, autoFeed: true, autoReseed: true, master: 0.8, levels: {},
+  maxWorms: 12, autoFeed: true, autoReseed: true, master: 0.8, levels: {}, evolve: 'off', food: 1,
 };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* fresh start */ }
 if (!MOODS[cfg.mood]) cfg.mood = 'tide';
 if (!STYLES[cfg.style]) cfg.style = 'rack';
 if (cfg.world !== 'fruit') cfg.world = 'dish';
 if (cfg.journey !== 'stay') cfg.journey = 'wander';
+const MUT = { off: 0, slow: 0.02, fast: 0.06 };   // mutation per birth, as a share of each trait's range
+if (!(cfg.evolve in MUT)) cfg.evolve = 'off';
+if (!(cfg.food > 0)) cfg.food = 1;
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) { /* private mode */ } };
 
 // ---- world -----------------------------------------------------------------
-const dishSim = new Sim({ maxWorms: cfg.maxWorms, clock: cfg.clock, autoFeed: cfg.autoFeed, autoReseed: cfg.autoReseed });
+const dishSim = new Sim({ maxWorms: cfg.maxWorms, clock: cfg.clock, autoFeed: cfg.autoFeed, autoReseed: cfg.autoReseed, mutation: MUT[cfg.evolve], food: cfg.food });
 let sim = dishSim;
 let fruitSim = null;     // the 3D world loads only when it is chosen
 let view3 = null;
@@ -58,8 +61,81 @@ function seed() {
   if (view3) view3.clear();
   setFocus(null);
   wantHunters = null;
+  resetEvo();
 }
 
+
+// ---- evolution: watch the inherited traits move ---------------------------------
+const evo = { hist: [], t: 0, base: null, now: null, told: {} };
+const DRIFT = {
+  'size+': 'Generation by generation, the colony is growing larger-bodied.', 'size-': 'Generation by generation, the colony is growing smaller-bodied.',
+  'speed+': 'The colony is getting faster.', 'speed-': 'The colony is getting slower and thriftier.',
+  'caution+': 'The colony is getting warier.', 'caution-': 'The colony is getting bolder.',
+  'roam+': 'The colony is getting more restless.', 'roam-': 'The colony is settling into dwelling.',
+};
+function resetEvo() { evo.hist.length = 0; evo.t = 0; evo.base = null; evo.now = null; evo.told = {}; }
+function sampleEvo(dt) {
+  evo.t += dt;
+  if (evo.t < 2) return;
+  evo.t = 0;
+  const s = sim.traitStats();
+  if (!s.n) return;
+  if (!evo.base) evo.base = s;
+  evo.now = s;
+  evo.hist.push(s);
+  if (evo.hist.length > 360) evo.hist = evo.hist.filter((_, i) => i % 2 === 1);
+  if (s.gen >= 2 && s.n >= 4) for (const G of GENES) {
+    const d = (s[G.id].mean - evo.base[G.id].mean) / G.span, key = G.id + (d > 0 ? '+' : '-');
+    if (Math.abs(d) > 0.35 && !evo.told[key]) { evo.told[key] = true; say(DRIFT[key]); }
+  }
+}
+const pct = (g) => { const p = Math.round((Math.exp(g) - 1) * 100); return (p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p) + '%'; };
+function traitWords(w) {
+  const out = [];
+  for (const G of GENES) { const d = w.genes[G.id] / G.span; if (Math.abs(d) > 0.3) out.push(d > 0 ? G.hi : G.lo); }
+  return out.length ? out.join(', ') : 'typical';
+}
+function drawEvo() {
+  const cv = $('#evo-cv');
+  if (!cv || !cv.offsetWidth) return;      // the Workshop section is closed
+  const st = sim.stats, lost = [];
+  if (st.eaten) lost.push(`${st.eaten} eaten`);
+  if (st.aged) lost.push(`${st.aged} of old age`);
+  $('#evo-head').textContent = evo.now
+    ? `Generation ${evo.now.gen.toFixed(1)} · ${evo.now.lines} of ${evo.now.founded} founding lines alive` + (lost.length ? ` · lost: ${lost.join(', ')}` : '')
+    : 'Waiting for worms.';
+  const dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.offsetWidth, rowH = 48, H = rowH * GENES.length;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px'; }
+  const c = cv.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, W, H);
+  const h = evo.hist, n = h.length;
+  GENES.forEach((G, r) => {
+    const y0 = r * rowH, top = y0 + 18, ph = 24, mid = top + ph / 2;
+    const Y = (g) => mid - (Math.max(-G.span, Math.min(G.span, g)) / G.span) * (ph / 2);
+    const X = (i) => (n > 1 ? (i / (n - 1)) * (W - 2) + 1 : W - 1);
+    c.font = '500 11px "IBM Plex Sans", sans-serif'; c.textBaseline = 'alphabetic';
+    c.fillStyle = '#93b8d8'; c.textAlign = 'left'; c.fillText(G.name, 0, y0 + 12);
+    if (evo.now) {
+      const m = evo.now[G.id].mean;
+      c.fillStyle = '#e6f2fb'; c.textAlign = 'right';
+      c.fillText(Math.abs(m) / G.span < 0.04 ? 'as founded' : `${m > 0 ? G.hi : G.lo} ${pct(m)}`, W, y0 + 12);
+    }
+    c.fillStyle = 'rgba(127,216,255,0.05)'; c.fillRect(0, top, W, ph);
+    c.strokeStyle = 'rgba(127,216,255,0.22)'; c.lineWidth = 1; c.setLineDash([2, 3]);
+    c.beginPath(); c.moveTo(0, mid + 0.5); c.lineTo(W, mid + 0.5); c.stroke(); c.setLineDash([]);
+    if (n < 2) return;
+    c.beginPath();
+    for (let i = 0; i < n; i++) c.lineTo(X(i), Y(h[i][G.id].mean + h[i][G.id].sd));
+    for (let i = n - 1; i >= 0; i--) c.lineTo(X(i), Y(h[i][G.id].mean - h[i][G.id].sd));
+    c.closePath(); c.fillStyle = 'rgba(127,216,255,0.16)'; c.fill();
+    c.beginPath();
+    for (let i = 0; i < n; i++) c.lineTo(X(i), Y(h[i][G.id].mean));
+    c.strokeStyle = '#7fd8ff'; c.lineWidth = 1.5; c.stroke();
+    c.beginPath(); c.arc(X(n - 1) - 1, Y(h[n - 1][G.id].mean), 2.5, 0, 6.2832); c.fillStyle = '#e6f2fb'; c.fill();
+  });
+}
+const applyEvo = () => { for (const s of [dishSim, fruitSim]) if (s) { s.cfg.mutation = MUT[cfg.evolve]; s.cfg.food = cfg.food; } };
 
 // ---- Invisible Hands: let other apps move this one, and hear it back ------------------
 // https://linglab.org/invisiblehands/ . Every value on the wire is 0..1.
@@ -76,7 +152,7 @@ const levelParam = (l) => ({
   set: (v) => { audio.setLevel(l.id, v); if (knobs['level-' + l.id]) knobs['level-' + l.id].value = v; },
 });
 // what this plate offers to others as modulation: its ecology, moment to moment
-const outs = { population: 0, food: 0, threat: 0, hunt: 0, reversing: 0, dwelling: 0, wave: 0.5, laying: 0, bite: 0, dauers: 0 };
+const outs = { population: 0, food: 0, threat: 0, hunt: 0, reversing: 0, dwelling: 0, wave: 0.5, laying: 0, bite: 0, dauers: 0, 'trait-size': 0.5, 'trait-speed': 0.5, 'trait-caution': 0.5, 'trait-roam': 0.5 };
 function updateOuts(dt) {
   let live = 0, rev = 0, dwell = 0, lay = 0, dau = 0, threat = 0, first = null;
   for (const w of sim.worms) {
@@ -103,6 +179,7 @@ function updateOuts(dt) {
   ease('laying', lay ? 1 : 0);
   ease('dauers', live ? dau / live : 0);
   outs.bite *= Math.exp(-dt / 0.45);
+  if (evo.now) for (const G of GENES) ease('trait-' + G.id, 0.5 + (0.5 * evo.now[G.id].mean) / G.span);   // where evolution has taken the colony
   const lead = focus && !focus.dead ? focus : first;
   outs.wave = lead ? 0.5 + 0.5 * Math.sin(lead.phase) : 0.5;   // one worm's body wave: a living LFO
 }
@@ -113,7 +190,7 @@ function tendHunters(dt) {
   if (huntersT < 0.4) return;
   huntersT = 0;
   if (inFruit()) sim.wantPreds = wantHunters;
-  if (sim.preds.length < wantHunters) sim.addPredator();
+  if (sim.preds.length < wantHunters && !noHunters()) sim.addPredator();
   else if (sim.preds.length > wantHunters) { sim.preds.pop(); }
 }
 const hands = globalThis.InvisibleHands.create({
@@ -135,6 +212,7 @@ const hands = globalThis.InvisibleHands.create({
     { id: 'zoom', label: 'Zoom', get: () => (inFruit() ? unexpo(view3.getZoom(), 2.2, 0.4) : unlin(view.userZoom || 1, 1, 3)),
       set: (v) => { if (inFruit()) view3.setZoom(expo(v, 2.2, 0.4)); else view.userZoom = lin(v, 1, 3); } },
     { id: 'spin', label: 'Spin (in the wild)', get: () => (view3 ? unlin(view3.spin, -4, 4) : unlin(0.35, -4, 4)), set: (v) => { if (view3) view3.spin = lin(v, -4, 4); } },
+    { id: 'food', label: 'Food supply', get: () => unexpo(cfg.food, 0.45, 2), set: (v) => { cfg.food = expo(v, 0.45, 2); applyEvo(); paintOpts(); } },
     { id: 'feed', label: 'Drop food', kind: 'trig', get: () => 0, set: trig(feedNow) },
     { id: 'worm', label: 'Add a worm', kind: 'trig', get: () => 0, set: trig(addWormNow) },
     { id: 'visitor', label: 'Visitor: fungus or isopod', kind: 'trig', get: () => 0, set: trig(visitorNow) },
@@ -143,7 +221,7 @@ const hands = globalThis.InvisibleHands.create({
   ],
   outs: Object.keys(outs).map((id) => ({
     id, get: () => outs[id],
-    label: { population: 'Population', food: 'Food left', threat: 'Threat', hunt: 'Hunt', reversing: 'Worms reversing', dwelling: 'Worms dwelling', wave: 'Body wave', laying: 'Egg-laying', bite: 'Bite', dauers: 'Dauers' }[id],
+    label: { population: 'Population', food: 'Food left', threat: 'Threat', hunt: 'Hunt', reversing: 'Worms reversing', dwelling: 'Worms dwelling', wave: 'Body wave', laying: 'Egg-laying', bite: 'Bite', dauers: 'Dauers', 'trait-size': 'Evolved body size', 'trait-speed': 'Evolved speed', 'trait-caution': 'Evolved caution', 'trait-roam': 'Evolved roaming' }[id],
   })),
 });
 seed();
@@ -155,7 +233,7 @@ async function setWorld(world) {
         const [s3, r3, hb] = await Promise.all([import('./sim3d.js'), import('./render3d.js'), import('./habitats.js')]);
         HAB = hb;
         buildHomePickers();
-        fruitSim = new s3.Sim3({ maxWorms: Math.max(cfg.maxWorms, 18), clock: cfg.clock, autoFeed: cfg.autoFeed, autoReseed: cfg.autoReseed });
+        fruitSim = new s3.Sim3({ maxWorms: Math.max(cfg.maxWorms, 18), clock: cfg.clock, autoFeed: cfg.autoFeed, autoReseed: cfg.autoReseed, mutation: MUT[cfg.evolve], food: cfg.food });
         view3 = new r3.Renderer3($('#fruit'), $('#dish'));
       } catch (err) {
         console.error(err);
@@ -266,6 +344,7 @@ function frame(ts) {
     if (running) audio.sync(sim, dt);
     updateOuts(dt);
     tendHunters(dt);
+    sampleEvo(dt);
   } else sim.events.length = 0;
 
   if (focus && (focus.dead || !sim.worms.includes(focus))) setFocus(null);
@@ -274,7 +353,7 @@ function frame(ts) {
     view.drawOverlay(clock, sim.fade());
   } else view.draw(sim, paused ? 0 : dt, clock, focus);
   if (focus) updateFocusPanel();
-  if (Math.floor(ts / 400) !== Math.floor((ts - dt * 1000) / 400)) updateCounts();
+  if (Math.floor(ts / 400) !== Math.floor((ts - dt * 1000) / 400)) { updateCounts(); drawEvo(); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -289,6 +368,7 @@ function updateCounts() {
   const eggs = sim.eggs.filter((e) => e.fertile).length;
   if (eggs) parts.push(`${eggs} egg${eggs === 1 ? '' : 's'}`);
   if (sim.preds.length) parts.push(`${sim.preds.length} hunter${sim.preds.length === 1 ? '' : 's'}`);
+  if (evo.now && evo.now.gen >= 1) parts.push(`generation ${Math.round(evo.now.gen)}`);
   if (sim.patches.length) parts.push((fruit ? 'blooms ' : 'lawns ') + sim.patches.map((p) => lawnName(p.key)).join(' '));
   $('#counts').textContent = parts.join(' · ');
   $('#pred-out').textContent = sim.preds.length;
@@ -306,7 +386,7 @@ function updateFocusPanel() {
   drawFocus($('#focus-cv'), w, noteName(audio.padMidi(w)), focusState);
   const mode = w.state === 'N' ? 'nictating' : w.dauer ? 'waiting' : w.fleeT > 0 ? 'fleeing' : w.dwell ? 'dwelling' : 'roaming';
   const stage = w.dauer ? 'dauer' : w.adult ? `${w.eggs} egg${w.eggs === 1 ? '' : 's'} aboard` : 'larva';
-  $('#focus-text').innerHTML = `${SEAT[w.voiceIdx]} of ${lawnName(w.key)}<br>${mode} · ${stage}`;
+  $('#focus-text').innerHTML = `${SEAT[w.voiceIdx]} of ${lawnName(w.key)}<br>${mode} · ${stage}` + (w.pred ? '' : `<br>gen ${w.gen} · ${traitWords(w)}`);
 }
 $('#focus-close').addEventListener('click', () => setFocus(null));
 
@@ -364,6 +444,8 @@ function togglePause() {
 }
 
 // ---- dock ----------------------------------------------------------------------
+const noHunters = () => inFruit() && sim.hab.hunters === false;
+const NO_HUNTERS = 'No hunters here: Pristionchus is not known from snails or slugs.';
 function addWormNow() {
   if (sim.liveCount() >= 30) return;
   if (inFruit()) {
@@ -398,7 +480,8 @@ $('#dock').addEventListener('click', (e) => {
   else if (act === 'carrier' || act === 'fungus') visitorNow();
   else if (act === 'hunter') {
     wantHunters = null;
-    if (sim.preds.length < 4) sim.addPredator(); else say('Four hunters is plenty.');
+    if (noHunters()) say(NO_HUNTERS);
+    else if (sim.preds.length < 4) sim.addPredator(); else say('Four hunters is plenty.');
   } else if (act === 'pause') togglePause();
   else if (act === 'workshop') $('#workshop').hidden = !$('#workshop').hidden;
 });
@@ -473,7 +556,7 @@ $('#next').addEventListener('click', async () => {
   audio.midi = midi;
   // leave room to breed: eggs only hatch while the plate is under its cap
   if (cfg.maxWorms < cfg.worms + 4) {
-    cfg.maxWorms = Math.min(16, cfg.worms + 4);
+    cfg.maxWorms = Math.min(30, cfg.worms + 4);
     dishSim.cfg.maxWorms = cfg.maxWorms;
     $('#maxWorms').value = cfg.maxWorms;
     $('#maxWorms-out').textContent = cfg.maxWorms;
@@ -550,11 +633,13 @@ $('#workshop').addEventListener('click', async (e) => {
     cfg.style = b.dataset.val; audio.setStyle(cfg.style); paintHint();
     if (running) say(`Voicing: ${STYLES[cfg.style].name}.`); else audio.preview();
   }
+  else if (key === 'evolve') { cfg.evolve = b.dataset.val; applyEvo(); }
   else {
     cfg[key] = Number(b.dataset.val);
+    if (key === 'food') applyEvo();
     if (key === 'clock') { dishSim.cfg.clock = cfg.clock; if (fruitSim) fruitSim.cfg.clock = cfg.clock; }
   }
-  hands.recenter({ mood: 'scale', style: 'voicing', speed: 'speed', clock: 'lifeClock' }[key]);
+  hands.recenter({ mood: 'scale', style: 'voicing', speed: 'speed', clock: 'lifeClock', food: 'food' }[key]);
   paintOpts(); save();
 });
 
@@ -575,7 +660,7 @@ bind('maxWorms', 'maxWorms', (v) => { dishSim.cfg.maxWorms = v; if (fruitSim) fr
 bind('autoFeed', 'autoFeed', (v) => { dishSim.cfg.autoFeed = v; if (fruitSim) fruitSim.cfg.autoFeed = v; }, true);
 bind('autoReseed', 'autoReseed', (v) => { dishSim.cfg.autoReseed = v; if (fruitSim) fruitSim.cfg.autoReseed = v; }, true);
 
-$('#pred-plus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); if (sim.preds.length < 4) sim.addPredator(); updateCounts(); });
+$('#pred-plus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); if (noHunters()) say(NO_HUNTERS); else if (sim.preds.length < 4) sim.addPredator(); updateCounts(); });
 $('#pred-minus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); sim.removePredator(); updateCounts(); });
 $('#new-plate').addEventListener('click', () => { seed(); say(inFruit() ? 'A fresh start.' : 'A fresh plate.'); });
 const moveOnNow = () => { if (inFruit() && !sim.transition) { sim.moveOn(); say('Everyone seals up and catches a ride.'); } };
@@ -610,6 +695,7 @@ tagOn('#bpm-label', 'tempo');
 tagOn('#voicing-sum', 'voicing');
 tagOn('#harmony-sum', 'scale');
 tagOn('#hunters-label', 'hunters');
+tagOn('#food-label', 'food');
 tagOn('#call-carrier', 'visitor');
 tagOn('#move-on', 'moveOn');
 tagOn('#dock button[data-act="worm"]', 'worm');

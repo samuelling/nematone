@@ -226,8 +226,8 @@ const DEFS = [
   },
   // ---------------------------------------------------------------- animals
   {
-    id: 'snail', name: 'Snail', group: 'Animals', evidence: 'found', ext: [460, 400, 230], cap: 0.9, rich: 0.8,
-    blurb: 'Dauers ride on snails, and worms survive inside them. A coiled shell over a soft foot.',
+    id: 'snail', name: 'Snail', group: 'Animals', evidence: 'found', ext: [460, 400, 230], cap: 0.9, rich: 0.8, hunters: false,
+    blurb: 'Dauers ride on snails, and worms survive inside them. A coiled shell over a soft foot. No hunters here: Pristionchus pacificus travels on beetles and has not been found in snails.',
     shape: () => {
       // a logarithmic spiral standing on edge, whorls just touching
       const pts = [], n = 44, turns = 2.6 * TAU, phase = -1.2 - turns;
@@ -239,8 +239,8 @@ const DEFS = [
     },
   },
   {
-    id: 'slug', name: 'Slug', group: 'Animals', evidence: 'found', ext: [440, 170, 150], cap: 0.9, rich: 0.8,
-    blurb: 'Worms have been recovered alive from slug guts: a moving home, and a ride.',
+    id: 'slug', name: 'Slug', group: 'Animals', evidence: 'found', ext: [440, 170, 150], cap: 0.9, rich: 0.8, hunters: false,
+    blurb: 'Worms are swallowed with rotting plants and have been recovered alive from slug guts: a moving home, and a ride. No hunters here: Pristionchus pacificus travels on beetles and has not been found in slugs.',
     fibres: 'axial',
     shape: () => tube([[-380, -30, 0, 34], [-240, -10, 30, 92], [-40, 14, 10, 124], [180, 0, -30, 106], [330, -20, -10, 66], [392, -24, 0, 40]]),
   },

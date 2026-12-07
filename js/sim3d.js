@@ -13,7 +13,7 @@
 //   and nictate (stand on their tails and wave) → a passing isopod picks them
 //   up → it carries them to the next fruit, and the cycle starts again.
 
-import { Worm, NPTS, N } from './sim.js';
+import { Worm, Sim, NPTS, N, inherit } from './sim.js';
 import { getHabitat, randomHabitatId } from './habitats.js';
 const TAU = Math.PI * 2;
 
@@ -340,7 +340,7 @@ export class Worm3 extends Worm {
 
 export class Sim3 {
   constructor(cfg = {}) {
-    this.cfg = Object.assign({ maxWorms: 20, clock: 5, autoFeed: true, autoReseed: true }, cfg);
+    this.cfg = Object.assign({ maxWorms: 20, clock: 5, autoFeed: true, autoReseed: true, mutation: 0, food: 1 }, cfg);
     this.world = 'fruit';
     this.eatRate = 0.0035;  // a crowd strips a bloom fast
     this.wantPreds = 1;
@@ -352,6 +352,7 @@ export class Sim3 {
   reset() {
     this.time = 0;
     this.nextId = this.nextId || 0;
+    this.nextLine = 0;
     this.worms = [];
     this.preds = [];
     this.eggs = [];
@@ -391,7 +392,7 @@ export class Sim3 {
   // leave now: whoever is alive seals up and rides (or three new dauers, if nobody is)
   moveOn() {
     if (this.transition) return;
-    const riders = this.worms.filter((w) => !w.dead).slice(0, 5).map((w) => ({ size: 0.45, key: w.key }));
+    const riders = this.worms.filter((w) => !w.dead).slice(0, 5).map((w) => ({ size: 0.45, key: w.key, genes: w.genes, gen: w.gen, line: w.line }));
     while (riders.length < 3) riders.push({ size: 0.45 });
     this.carrier = null;
     this.transition = { t: 0, riders, done: false };
@@ -426,7 +427,7 @@ export class Sim3 {
     const p0 = this.patches[0];
     riders.forEach((rd) => {
       const pos = hab.pullIn(add(V(p0.x, p0.y, p0.z), mul(randUnit(), 25)), 14);
-      this.addWorm({ pos, dauer: true, size: rd.size ?? 0.45, recoverNeed: first ? rnd(4, 16) : rnd(10, 30), key: p0.key });
+      this.addWorm({ pos, dauer: true, size: rd.size ?? 0.45, recoverNeed: first ? rnd(4, 16) : rnd(10, 30), key: p0.key, genes: rd.genes, gen: rd.gen, line: rd.line });
     });
     this.predT = this.wantPreds ? (first ? rnd(8, 20) : rnd(40, 80)) : 0;
     this.events.push({ type: 'newFruit', n: riders.length, first, fruitNo: this.fruitNo, hab });
@@ -496,6 +497,7 @@ export class Sim3 {
   }
 
   addPredator() {
+    if (this.hab.hunters === false) return null;   // a home the hunters are not known from
     const sp = this.hab.skinPoint(), e = this.hab.gradOuter(sp);
     const w = new Worm3(this, { kind: 'pristionchus', pos: this.hab.pullIn(sub(sp, mul(e, 60)), 20), dir: norm(add(mul(e, -1), mul(randUnit(), 0.3))) });
     this.preds.push(w);
@@ -515,6 +517,7 @@ export class Sim3 {
     const egg = {
       id: this.nextId++, x: p.x + rnd(-4, 4), y: p.y + rnd(-4, 4), z: p.z + rnd(-4, 4), t: 0,
       fertile, hatch: rnd(330, 420), key: w.key,
+      genes: inherit(w.genes, this.cfg.mutation), gen: w.gen + 1, line: w.line,
     };
     this.eggs.push(egg);
     this.stats.eggs++;
@@ -524,7 +527,7 @@ export class Sim3 {
   bite(p, w) {
     p.biteCool = 5;
     // dauers are sealed in a tough cuticle: bitten, but not eaten
-    const kill = w.size < 0.62 && !w.dauer && Math.random() < 0.5;
+    const kill = !w.dauer && Math.random() < clamp(1.6 - w.L / 40, 0, 0.85);
     this.stats.bites++;
     this.events.push({ type: 'bite', p, w, kill });
     if (kill) {
@@ -613,7 +616,7 @@ export class Sim3 {
     for (const w of this.worms) {
       if (w.dead || w.state !== 'N') continue;
       if (len(sub(w.nict.base, c.pos)) < 58) {
-        c.riders.push({ size: w.size, key: w.key, id: w.id });
+        c.riders.push({ size: w.size, key: w.key, id: w.id, genes: w.genes, gen: w.gen, line: w.line });
         w.dead = true;
         w.deadT = 99;
         w.riding = true;
@@ -649,11 +652,11 @@ export class Sim3 {
     }
 
     // the fruit rots: blooms grow while it has something left to give
-    this.reserve = Math.max(0, this.reserve - (dt * 0.0022 * clock) / 5 / this.hab.rich);
+    this.reserve = Math.max(0, this.reserve - (dt * 0.0022 * clock) / 5 / this.hab.rich / (this.cfg.food ?? 1));
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const p = this.patches[i];
       p.amount += 0.012 * p.amount * (1 - p.amount) * dt * this.reserve;
-      if (p.amount < 0.05) {
+      if (p.amount < 0.1) {   // grazed out (a worm cannot feed below 0.08, so a lawn must not linger there)
         this.patches.splice(i, 1);
         this.events.push({ type: 'patchGone', patch: p });
       }
@@ -679,8 +682,9 @@ export class Sim3 {
     }
     for (const p of this.preds) {
       let best = null, bd = 240;
+      if (p.shunT > 0) p.shunT -= dt;
       for (const w of this.worms) {
-        if (w.dead || w.state === 'N') continue;
+        if (w.dead || w.state === 'N' || (w === p.shun && p.shunT > 0)) continue;
         const d = len(sub(p.head, w.mid));
         if (d < bd) { bd = d; best = w; }
       }
@@ -750,12 +754,13 @@ export class Sim3 {
       if (p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
       const h = p.head;
       outer: for (const w of all) {
-        if (w.dead || w.state === 'N') continue;
+        if (w.dead || w.state === 'N' || (w === p.shun && p.shunT > 0)) continue;
         const lim = (p.W + w.W) * 1.15;
         for (let j = 0; j < NPTS; j += 2) {
           if (len(sub(w.pts[j], h)) < lim) {
             p.biteCool = 2;
-            if (Math.random() < 0.65) this.bite(p, w);
+            if (Math.random() < w.biteChance()) this.bite(p, w);
+            else if (!w.pred) { p.biteCool = 6; p.shun = w; p.shunT = 25; w.dodged(); }
             break outer;
           }
         }
@@ -767,7 +772,7 @@ export class Sim3 {
       e.t += dt;
       if (e.fertile && e.t > e.hatch / clock) {
         this.eggs.splice(i, 1);
-        const w = this.addWorm({ pos: V(e.x, e.y, e.z), size: 0.28, key: e.key });
+        const w = this.addWorm({ pos: V(e.x, e.y, e.z), size: 0.28, key: e.key, genes: e.genes, gen: e.gen, line: e.line });
         this.stats.born++;
         this.events.push({ type: 'hatch', w });
       } else if (!e.fertile && e.t > 90) this.eggs.splice(i, 1);
@@ -785,7 +790,7 @@ export class Sim3 {
 
     if (this.predT > 0) {
       this.predT -= dt;
-      if (this.predT <= 0) while (this.preds.length < this.wantPreds) this.addPredator();
+      if (this.predT <= 0 && this.hab.hunters !== false) while (this.preds.length < this.wantPreds) this.addPredator();
     }
 
     // an empty fruit: an isopod drops a few dauers on a fresh one
@@ -799,4 +804,5 @@ export class Sim3 {
     } else this.reseedT = 0;
   }
 }
-
+Sim3.prototype.traitStats = Sim.prototype.traitStats;
+Object.defineProperty(Sim3.prototype, 'foodScale', { get() { return 2.2 * (this.cfg.food ?? 1); } });   // blooms last long enough to raise a brood on, now that eggs are made from food

@@ -106,6 +106,44 @@ The strip along the bottom is the score as it is written: state changes, bass, s
 - Hunters are immune to the fungus and do not breed, to keep the piece stable.
 - Every pitch, scale and timbre choice.
 
+## Natural selection
+
+Wild *C. elegans* are almost entirely self-fertilising, and a food patch is usually settled by a few individuals, so a colony is a handful of clones competing ([Richaud et al. 2018](https://doi.org/10.1534/genetics.117.300564)). Nematone works the same way. Each founder starts a line. An egg inherits its one parent's traits; newcomers (+ Worm, or riders into a new home) bring new lines. Nothing in the code says which trait values are best. A line spreads if it leaves more surviving young.
+
+| Trait | What it does here | Grounding |
+| --- | --- | --- |
+| Body size | Larger worms outgrow the size a bite can kill sooner; they take longer to build, eat more and lay fewer eggs | Larvae die from one bite, adults rarely do ([Quach & Chalasani 2022](https://doi.org/10.1016/j.cub.2022.02.033)). Heritable size differences of this magnitude, and their costs, are assumed |
+| Speed | Faster crawling; costs energy by the square | Assumed |
+| Caution | Senses a hunter from further off, backs away early and dodges more strikes; jumpier, so it feeds less | *C. elegans* does avoid *Pristionchus*; heritable differences in how much are assumed |
+| Roaming | Roamers leave lawns and search wider; dwellers stay and feed more efficiently | Roaming and dwelling are real states and wild strains differ in foraging; the size of the difference is assumed |
+
+Food matters through hunger: a worm with an empty gut stops growing and stops making eggs, and a starved larva all but stops ageing, as in L1 arrest. Hunger does not kill. Hunters matter through larvae eaten and through adults driven off the lawn; a bitten adult lays its eggs away from the lawn for a while, as the real ones do ([Pribadi et al. 2023](https://doi.org/10.7554/eLife.83957)).
+
+**Workshop → Evolution** shows each trait's colony average and spread since founding, how many founding lines survive, and two settings:
+
+- **Food**: scarce, plenty, rich.
+- **New mutations**: None (the realistic setting: over a few dozen generations real change comes from which lines win), or Slow / Fast, which add variation at every birth far quicker than real mutation so traits keep moving.
+
+What the model actually does. I tested each trait head to head: two versions of one trait (turned up and turned down) in equal numbers, 12 plates of 24 worms, 90 minutes at the default life clock. The numbers are the turned-up version's share of the colony at the end; 50% means no selection, and the uncertainty is about ±10 points.
+
+| Trait (turned up) | Plenty of food | Plenty, 3 hunters | Scarce food |
+| --- | --- | --- | --- |
+| Large body | 34% | 51% | 28% |
+| Fast | 41% | 14% | 25% |
+| Wary | 48% | 42% | 52% |
+| Roamer | 27% | 24% | 39% |
+
+- Hunters select hard against speed. Fast worms run short of energy when harassed, grow more slowly and spend longer at a size a bite can kill.
+- Scarce food favours slow, small, thrifty lines.
+- Dwellers beat roamers when food is plentiful; less clearly when it is scarce.
+- Hunters seem to cancel the small-body advantage, but that difference is within the noise.
+- Caution breaks even: wary worms take about half the bites and lose as much in feeding.
+- Colonies of 10 or so are dominated by chance. That is true of real ones too.
+
+Known departures from nature: the hunters pursue nearby worms, whereas real *P. pacificus* hold a lawn and bite what crosses it; the life clock compresses a three-day generation into minutes without speeding up crawling, so at the 20× clock larvae outgrow hunters before being found and predation matters less (use plate speed, which scales everything together); and the cap on colony size is a device, not biology.
+
+*Pristionchus* shares rotting fruit, stems and compost with *Caenorhabditis* ([Félix et al. 2018](https://doi.org/10.1371/journal.pone.0200851)), so hunters turn up in those homes. They are not known from snails or slugs, where *C. elegans* is a gut passenger ([Petersen et al. 2015](https://doi.org/10.1186/s12898-015-0050-z)), so the snail and slug homes have none.
+
 ## Invisible Hands
 
 Nematone speaks [Invisible Hands](https://linglab.org/invisiblehands/), so another app (MEGA·CV, the console, any of the others) can turn its controls over the internet, and can use the plate as a modulation source. Nothing connects until you join a room: open the **Hands** badge at the top right, or Workshop → Invisible Hands, or load the page with `?room=<code>`. Controls that can be moved remotely carry the small hand mark.
@@ -123,6 +161,7 @@ Every value on the wire is 0..1. The ids below are fixed; saved patches in other
 | Echo | `echo` | tape-echo feedback, 0.5 = the voicing's own setting |
 | Space | `space` | reverb amount, 0.5 = the voicing's own setting |
 | Hunters | `hunters` | 0 to 4 *Pristionchus*, arriving or leaving one at a time |
+| Food supply | `food` | scarce to rich, exponential (0.5 is about plenty) |
 | Zoom | `zoom` | dish: 1× to 3×; wild: far to close |
 | Spin | `spin` | wild only: orbit speed and direction, 0.5 = still |
 | Drop food | `feed` | trigger: a lawn or bloom somewhere new |
@@ -145,6 +184,7 @@ Triggers fire when the value rises past 0.5. Switching worlds, picking a home, n
 | Egg-laying | `laying` | high while any worm is in an active egg-laying bout |
 | Bite | `bite` | jumps to 1 on a bite and decays in about half a second |
 | Dauers | `dauers` | fraction of the colony sealed up |
+| Evolved traits | `trait-size` `trait-speed` `trait-caution` `trait-roam` | the colony's average for each inherited trait; 0.5 is the average wild type. Very slow CVs |
 
 To try it: open `https://linglab.org/nematone/?room=<code>` and `https://linglab.org/invisiblehands/console/?room=<code>` with the same code. For a local relay, add `&relay=ws://localhost:8787`. The library is vendored unchanged at `js/vendor/invisible-hands.js`.
 

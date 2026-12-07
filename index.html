@@ -143,7 +143,7 @@
       <p class="note only-fruit" id="habitat-note"></p>
       <label class="row only-fruit">After each ride <span class="seg" data-key="journey"><button type="button" data-val="wander">A new kind of home</button><button type="button" data-val="stay">The same kind</button></span></label>
       <p class="note">Worms breed by themselves: each is a self-fertilising hermaphrodite, as in the animal. Eggs laid while the plate is under its cap glow gold and hatch; past the cap they are laid unfertilised and fade.</p>
-      <label class="row">Most worms <input type="range" id="maxWorms" min="3" max="16" step="1"><output id="maxWorms-out"></output></label>
+      <label class="row">Most worms <input type="range" id="maxWorms" min="3" max="30" step="1"><output id="maxWorms-out"></output></label>
       <label class="row"><span id="hunters-label">Hunters</span> <span class="stepper"><button type="button" id="pred-minus">−</button><output id="pred-out">0</output><button type="button" id="pred-plus">+</button></span></label>
       <label class="row">New lawns appear by themselves <input type="checkbox" id="autoFeed"></label>
       <label class="row">New arrivals if the plate empties <input type="checkbox" id="autoReseed"></label>
@@ -154,6 +154,16 @@
         <button type="button" id="move-on" class="only-fruit">Move to the next home</button>
         <button type="button" id="clear-tracks">Wipe tracks</button>
       </div>
+    </details>
+    <details>
+      <summary>Evolution</summary>
+      <p class="note">Wild <i>C. elegans</i> are almost all self-fertilising, so a colony is a handful of clones competing. Here every founder starts its own line, and its line inherits its four traits: body size, speed, caution and roaming. Nothing decides in advance which values are best; food and hunters do. Lines that leave more surviving young take the colony over.</p>
+      <label class="row"><span id="food-label">Food</span> <span class="seg" data-key="food"><button type="button" data-val="0.45">Scarce</button><button type="button" data-val="1">Plenty</button><button type="button" data-val="2">Rich</button></span></label>
+      <label class="row">New mutations <span class="seg" data-key="evolve"><button type="button" data-val="off">None</button><button type="button" data-val="slow">Slow</button><button type="button" data-val="fast">Fast</button></span></label>
+      <p class="note" id="evo-head"></p>
+      <canvas id="evo-cv"></canvas>
+      <p class="note">Each strip is one trait since this colony was founded: the line is the colony's average, the band the spread among living worms, the dashed middle the average wild type. With mutations at None, as in nature over so few generations, change comes only from lines winning and losing, and from newcomers (+ Worm). Slow and Fast add new variation at every birth, far quicker than real mutation, so that you can watch traits keep moving.</p>
+      <p class="note">Turnover is slow at the default pace, roughly a generation every quarter of an hour. To watch selection, raise Most worms (under Ecology) to 20 or more, since in a small colony luck outweighs fitness, and set the plate speed to 4×. The 20× life clock also hurries the generations, but larvae then outgrow the hunters before they are found, so hunters count for less.</p>
     </details>
     <details>
       <summary>Invisible Hands</summary>
@@ -170,6 +180,7 @@
       <summary>What is real here</summary>
       <p class="note"><b>From the animal:</b> the forward / reverse / turn loop, the half-second body wave, roaming and dwelling (serotonin and PDF), turning more when food odour falls and steering up the gradient, the nose-touch and bite escape through ASH, pumping rates, self-fertilising hermaphrodites, the two-phase egg-laying clock run by HSN, and <i>Pristionchus</i> biting adults off lawns and killing larvae. Ring-forming fungi really do snare worms, and touch helps them escape.</p>
       <p class="note"><b>In the wild:</b> wild <i>C. elegans</i> live in rotting fruit and thick stems, compost, decaying mushrooms and leaf litter, and travel on snails, slugs and isopods; each home says how well it is documented. Sizes are not to scale: a real apple is about eighty worm-lengths across. Populations boom on a fresh fruit and bust when the bacteria run out; crowded, hungry larvae become dauers, which climb to a surface, stand on their tails and wave (nictation) until an invertebrate carries them off. In 3D, worms also roll their bending plane during turns.</p>
+      <p class="note"><b>Evolution:</b> from the animal: near-total self-fertilisation, so a colony is a few competing clones; boom and bust on a patch of food, with dauers leaving; larvae killed by a single bite while adults escape; bitten adults driven off the lawn and laying their eggs away from it; <i>Pristionchus</i> sharing rotting fruit and stems, but not known from snails or slugs. Assumed: that lines differ in just these four traits and by this much, and what each costs (speed burns food, a big body is slower to build, caution interrupts meals). The hunters here go after nearby worms; real ones hold a lawn and bite what crosses it. In test colonies hunters favoured slow lines, scarce food favoured slow and small ones, plentiful food favoured dwellers, and caution came out even. In a small colony most change is luck, as it is in a real one.</p>
       <p class="note"><b>Invented:</b> neuron brightness is read off behaviour rather than computed from the wiring diagram. Encounters are rule-based. All of the note choices are mine.</p>
     </details>
   </div>

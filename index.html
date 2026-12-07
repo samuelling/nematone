@@ -113,7 +113,7 @@
   </div>
   <div class="ws-body">
     <details open>
-      <summary>Voicing</summary>
+      <summary><span id="voicing-sum">Voicing</span></summary>
       <div class="seg grid" data-key="style" id="style-seg"></div>
       <p class="note" id="style-hint"></p>
     </details>
@@ -123,16 +123,16 @@
     </details>
     <details>
       <summary>Time</summary>
-      <label class="row">Plate speed <span class="seg" data-key="speed">
+      <label class="row"><span id="speed-label">Plate speed</span> <span class="seg" data-key="speed">
         <button type="button" data-val="0.5">½×</button><button type="button" data-val="1">1×</button><button type="button" data-val="2">2×</button><button type="button" data-val="4">4×</button></span></label>
-      <label class="row">Life clock <span class="seg" data-key="clock">
+      <label class="row"><span id="clock-label">Life clock</span> <span class="seg" data-key="clock">
         <button type="button" data-val="1">real</button><button type="button" data-val="5">5×</button><button type="button" data-val="20">20×</button></span></label>
       <p class="note">Life clock compresses egg-laying, hatching, growth and lifespan. At "real", the egg-laying circuit wakes about every 20 minutes, as in the animal.</p>
       <label class="row">Snap notes to a grid <input type="checkbox" id="quant"></label>
-      <label class="row">Tempo <input type="range" id="bpm" min="60" max="150" step="1"><output id="bpm-out"></output></label>
+      <label class="row"><span id="bpm-label">Tempo</span> <input type="range" id="bpm" min="60" max="150" step="1"><output id="bpm-out"></output></label>
     </details>
     <details>
-      <summary>Harmony</summary>
+      <summary><span id="harmony-sum">Harmony</span></summary>
       <div class="seg grid" data-key="mood" id="mood-seg"></div>
       <p class="note" id="mood-hint"></p>
     </details>
@@ -144,7 +144,7 @@
       <label class="row only-fruit">After each ride <span class="seg" data-key="journey"><button type="button" data-val="wander">A new kind of home</button><button type="button" data-val="stay">The same kind</button></span></label>
       <p class="note">Worms breed by themselves: each is a self-fertilising hermaphrodite, as in the animal. Eggs laid while the plate is under its cap glow gold and hatch; past the cap they are laid unfertilised and fade.</p>
       <label class="row">Most worms <input type="range" id="maxWorms" min="3" max="16" step="1"><output id="maxWorms-out"></output></label>
-      <label class="row">Hunters <span class="stepper"><button type="button" id="pred-minus">−</button><output id="pred-out">0</output><button type="button" id="pred-plus">+</button></span></label>
+      <label class="row"><span id="hunters-label">Hunters</span> <span class="stepper"><button type="button" id="pred-minus">−</button><output id="pred-out">0</output><button type="button" id="pred-plus">+</button></span></label>
       <label class="row">New lawns appear by themselves <input type="checkbox" id="autoFeed"></label>
       <label class="row">New arrivals if the plate empties <input type="checkbox" id="autoReseed"></label>
       <div class="btns">
@@ -154,6 +154,11 @@
         <button type="button" id="move-on" class="only-fruit">Move to the next home</button>
         <button type="button" id="clear-tracks">Wipe tracks</button>
       </div>
+    </details>
+    <details>
+      <summary>Invisible Hands</summary>
+      <p class="note">Let another app turn Nematone's controls over the internet, and use the plate as a modulation source: population, food, threat, one worm's body wave, bites. Controls with the small hand mark can be moved remotely.</p>
+      <div id="hands-panel"></div>
     </details>
     <details>
       <summary>MIDI out</summary>

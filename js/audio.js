@@ -190,6 +190,8 @@ export class AudioEngine {
     this.nWorms = 1;
     this.shift = 0;      // key change per home, in semitones
     this.room = 1;       // reverb length follows the size of the home
+    this.echo = 0.5;     // 0..1 around each voicing's own echo (0.5 = as designed)
+    this.space = 0.5;    // 0..1 around each voicing's own reverb level
     this.panScale = 1;
   }
 
@@ -296,13 +298,23 @@ export class AudioEngine {
     if (this.conv) { const old = this.conv; setTimeout(() => old.disconnect(), 200); }
     this.conv = conv;
     // longer rooms build up more energy; keep the wet level comparable
-    this.revOut.gain.setTargetAtTime(fx.revWet / Math.sqrt(revLen / 2.4), now, 0.05);
-    this.fb.gain.setTargetAtTime(fx.fb, now, 0.05);
+    this.fxBase = { wet: fx.revWet / Math.sqrt(revLen / 2.4), fb: fx.fb };
+    this.revOut.gain.setTargetAtTime(this.fxBase.wet * 2 * this.space, now, 0.05);
+    this.fb.gain.setTargetAtTime(Math.min(0.86, this.fxBase.fb * 2 * this.echo), now, 0.05);
     this.dlp.frequency.setTargetAtTime(fx.dlp, now, 0.05);
     this.delay.delayTime.setTargetAtTime(Math.min(1.9, this.grid * fx.dly), now, 0.3);
     this.wowG.gain.setTargetAtTime(fx.wow, now, 0.05);
     this.drive.gain.setTargetAtTime(fx.sat / 3, now, 0.05);
     this.trimOut.gain.setTargetAtTime(Math.tanh(3) / Math.tanh(fx.sat), now, 0.05);
+  }
+
+  setEcho(v) {
+    this.echo = clamp(v, 0, 1);
+    if (this.ctx && this.fxBase) this.fb.gain.setTargetAtTime(Math.min(0.86, this.fxBase.fb * 2 * this.echo), this.ctx.currentTime, 0.03);
+  }
+  setSpace(v) {
+    this.space = clamp(v, 0, 1);
+    if (this.ctx && this.fxBase) this.revOut.gain.setTargetAtTime(this.fxBase.wet * 2 * this.space, this.ctx.currentTime, 0.03);
   }
 
   setRoom(v) {

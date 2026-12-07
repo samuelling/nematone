@@ -212,7 +212,7 @@ export class Renderer {
     this.frame++;
 
     const cam = this.cam;
-    let txw = 0, tyw = 0, tz = 1;
+    let txw = 0, tyw = 0, tz = this.userZoom || 1;
     if (focus && !focus.dead) {
       const m = focus.pts[NPTS >> 1];
       txw = m.x; tyw = m.y;

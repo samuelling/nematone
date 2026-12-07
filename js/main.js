@@ -2,6 +2,7 @@ import { Sim, R, NPTS } from './sim.js';
 import { AudioEngine, MOODS, LAYERS, STYLES } from './audio.js';
 import { Renderer, drawFocus } from './render.js';
 import { MidiOut } from './midi.js';
+import './vendor/invisible-hands.js';
 
 const $ = (s) => document.querySelector(s);
 const NOTE = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -56,7 +57,95 @@ function seed() {
   view.lawns.clear();
   if (view3) view3.clear();
   setFocus(null);
+  wantHunters = null;
 }
+
+
+// ---- Invisible Hands: let other apps move this one, and hear it back ------------------
+// https://linglab.org/invisiblehands/ . Every value on the wire is 0..1.
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const lin = (v, lo, hi) => lo + v * (hi - lo), unlin = (x, lo, hi) => clamp01((x - lo) / (hi - lo));
+const expo = (v, lo, hi) => lo * Math.pow(hi / lo, v), unexpo = (x, lo, hi) => clamp01(Math.log(x / lo) / Math.log(hi / lo));
+const pick = (v, n) => Math.min(n - 1, Math.floor(v * n)), unpick = (i, n) => (i + 0.5) / n;
+const MOOD_IDS = Object.keys(MOODS), STYLE_IDS = Object.keys(STYLES);
+let wantHunters = null;    // a remote hand's hunter count; null = nobody is holding it
+const trig = (fire) => { let last = 0; return (v) => { if (v > 0.5 && last <= 0.5) fire(); last = v; }; };
+const levelParam = (l) => ({
+  id: 'level-' + l.id, label: l.name + ' level',
+  get: () => clamp01(audio.levels[l.id]),
+  set: (v) => { audio.setLevel(l.id, v); if (knobs['level-' + l.id]) knobs['level-' + l.id].value = v; },
+});
+// what this plate offers to others as modulation: its ecology, moment to moment
+const outs = { population: 0, food: 0, threat: 0, hunt: 0, reversing: 0, dwelling: 0, wave: 0.5, laying: 0, bite: 0, dauers: 0 };
+function updateOuts(dt) {
+  let live = 0, rev = 0, dwell = 0, lay = 0, dau = 0, threat = 0, first = null;
+  for (const w of sim.worms) {
+    if (w.dead) continue;
+    live++;
+    if (w.dauer) { dau++; continue; }
+    if (!first) first = w;
+    if (w.state === 'R') rev++;
+    if (w.dwell) dwell++;
+    if (w.eggActive) lay++;
+    if (w.threat > threat) threat = w.threat;
+  }
+  let hunt = 0, food = 0;
+  for (const q of sim.preds) if (q.hunt > hunt) hunt = q.hunt;
+  for (const q of sim.patches) food += q.amount;
+  const act = Math.max(1, live - dau), k = Math.min(1, dt / 0.35);
+  const ease = (key, target) => { outs[key] += (clamp01(target) - outs[key]) * k; };
+  ease('population', live / (inFruit() ? sim.cap : sim.cfg.maxWorms));
+  ease('food', inFruit() ? sim.reserve : food / 4.6);   // dish: lawns standing; wild: what the home has left
+  ease('threat', threat);
+  ease('hunt', hunt);
+  ease('reversing', rev / act);
+  ease('dwelling', dwell / act);
+  ease('laying', lay ? 1 : 0);
+  ease('dauers', live ? dau / live : 0);
+  outs.bite *= Math.exp(-dt / 0.45);
+  const lead = focus && !focus.dead ? focus : first;
+  outs.wave = lead ? 0.5 + 0.5 * Math.sin(lead.phase) : 0.5;   // one worm's body wave: a living LFO
+}
+let huntersT = 0;
+function tendHunters(dt) {
+  if (wantHunters === null) return;
+  huntersT += dt;
+  if (huntersT < 0.4) return;
+  huntersT = 0;
+  if (inFruit()) sim.wantPreds = wantHunters;
+  if (sim.preds.length < wantHunters) sim.addPredator();
+  else if (sim.preds.length > wantHunters) { sim.preds.pop(); }
+}
+const hands = globalThis.InvisibleHands.create({
+  app: 'nematone',
+  name: 'Nematone',
+  stateHz: 10,
+  params: [
+    { id: 'speed', label: 'Plate speed', get: () => unexpo(cfg.speed, 0.25, 4), set: (v) => { cfg.speed = expo(v, 0.25, 4); } },
+    { id: 'lifeClock', label: 'Life clock', get: () => unexpo(cfg.clock, 1, 20), set: (v) => { cfg.clock = expo(v, 1, 20); dishSim.cfg.clock = cfg.clock; if (fruitSim) fruitSim.cfg.clock = cfg.clock; } },
+    { id: 'tempo', label: 'Tempo', get: () => unlin(cfg.bpm, 60, 150), set: (v) => { cfg.bpm = Math.round(lin(v, 60, 150)); audio.setBpm(cfg.bpm); $('#bpm').value = cfg.bpm; $('#bpm-out').textContent = cfg.bpm; } },
+    { id: 'voicing', label: 'Voicing', get: () => unpick(STYLE_IDS.indexOf(cfg.style), STYLE_IDS.length),
+      set: (v) => { const id = STYLE_IDS[pick(v, STYLE_IDS.length)]; if (id !== cfg.style) { cfg.style = id; audio.setStyle(id); paintOpts(); paintHint(); } } },
+    { id: 'scale', label: 'Scale', get: () => unpick(MOOD_IDS.indexOf(cfg.mood), MOOD_IDS.length),
+      set: (v) => { const id = MOOD_IDS[pick(v, MOOD_IDS.length)]; if (id !== cfg.mood) { cfg.mood = id; audio.mood = id; audio.retune(); paintOpts(); paintHint(); } } },
+    ...LAYERS.map(levelParam),
+    { id: 'echo', label: 'Echo', get: () => audio.echo, set: (v) => { audio.setEcho(v); if (knobs.echo) knobs.echo.value = v; } },
+    { id: 'space', label: 'Space', get: () => audio.space, set: (v) => { audio.setSpace(v); if (knobs.space) knobs.space.value = v; } },
+    { id: 'hunters', label: 'Hunters (0 to 4)', get: () => (wantHunters ?? sim.preds.length) / 4, set: (v) => { wantHunters = Math.round(lin(clamp01(v), 0, 4)); } },
+    { id: 'zoom', label: 'Zoom', get: () => (inFruit() ? unexpo(view3.getZoom(), 2.2, 0.4) : unlin(view.userZoom || 1, 1, 3)),
+      set: (v) => { if (inFruit()) view3.setZoom(expo(v, 2.2, 0.4)); else view.userZoom = lin(v, 1, 3); } },
+    { id: 'spin', label: 'Spin (in the wild)', get: () => (view3 ? unlin(view3.spin, -4, 4) : unlin(0.35, -4, 4)), set: (v) => { if (view3) view3.spin = lin(v, -4, 4); } },
+    { id: 'feed', label: 'Drop food', kind: 'trig', get: () => 0, set: trig(feedNow) },
+    { id: 'worm', label: 'Add a worm', kind: 'trig', get: () => 0, set: trig(addWormNow) },
+    { id: 'visitor', label: 'Visitor: fungus or isopod', kind: 'trig', get: () => 0, set: trig(visitorNow) },
+    { id: 'follow', label: 'Follow the next worm', kind: 'trig', get: () => 0, set: trig(followNext) },
+    { id: 'moveOn', label: 'Next home (in the wild)', kind: 'trig', get: () => 0, set: trig(() => moveOnNow()) },
+  ],
+  outs: Object.keys(outs).map((id) => ({
+    id, get: () => outs[id],
+    label: { population: 'Population', food: 'Food left', threat: 'Threat', hunt: 'Hunt', reversing: 'Worms reversing', dwelling: 'Worms dwelling', wave: 'Body wave', laying: 'Egg-laying', bite: 'Bite', dauers: 'Dauers' }[id],
+  })),
+});
 seed();
 
 async function setWorld(world) {
@@ -169,11 +258,14 @@ function frame(ts) {
     }
     const v3 = inFruit();
     for (const e of sim.events) {
+      if (e.type === 'bite') outs.bite = 1;
       if (v3) view3.onEvent(e); else view.onEvent(e);
       if (running) { audio.handle(e); narrate(e); }
     }
     sim.events.length = 0;
     if (running) audio.sync(sim, dt);
+    updateOuts(dt);
+    tendHunters(dt);
   } else sim.events.length = 0;
 
   if (focus && (focus.dead || !sim.worms.includes(focus))) setFocus(null);
@@ -272,24 +364,41 @@ function togglePause() {
 }
 
 // ---- dock ----------------------------------------------------------------------
-$('#dock').addEventListener('click', (e) => {
-  const act = e.target.dataset.act;
-  if (!act) return;
-  if (act === 'worm' && inFruit()) {
+function addWormNow() {
+  if (sim.liveCount() >= 30) return;
+  if (inFruit()) {
     sim.addWorm({ size: 0.75 });
     say('A young worm wriggles out of the flesh.');
-  } else if (act === 'carrier') {
-    if (sim.callCarrier) sim.callCarrier();
-  } else if (act === 'worm') {
+  } else {
     const a = Math.random() * Math.PI * 2;
     sim.addWorm({ x: Math.cos(a) * (R - 70), y: Math.sin(a) * (R - 70), heading: a + Math.PI });
     say('A worm crawls in from the edge.');
-  } else if (act === 'hunter') {
+  }
+}
+function visitorNow() {   // dish: a fungus; wild: an isopod
+  if (inFruit()) { if (sim.callCarrier) sim.callCarrier(); return; }
+  const a = Math.random() * Math.PI * 2, r = 120 + Math.random() * 220;
+  sim.addTrap(Math.cos(a) * r, Math.sin(a) * r);
+  say('A ring-forming fungus takes hold.');
+}
+function feedNow() {
+  if (inFruit()) { const q = sim.hab.sample(40); sim.addPatch(q.x, q.y, q.z, 55 + Math.random() * 25); return; }
+  const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * (R - 120);
+  sim.addPatch(Math.cos(a) * r, Math.sin(a) * r, 70 + Math.random() * 30);
+}
+function followNext() {   // step the close-up through the worms, then let go
+  const live = sim.worms.filter((w) => !w.dead);
+  const i = live.indexOf(focus);
+  setFocus(i + 1 < live.length ? live[i + 1] : null);
+}
+$('#dock').addEventListener('click', (e) => {
+  const act = e.target.closest('button')?.dataset.act;
+  if (!act) return;
+  if (act === 'worm') addWormNow();
+  else if (act === 'carrier' || act === 'fungus') visitorNow();
+  else if (act === 'hunter') {
+    wantHunters = null;
     if (sim.preds.length < 4) sim.addPredator(); else say('Four hunters is plenty.');
-  } else if (act === 'fungus') {
-    const a = Math.random() * Math.PI * 2, r = 120 + Math.random() * 220;
-    sim.addTrap(Math.cos(a) * r, Math.sin(a) * r);
-    say('A ring-forming fungus takes hold.');
   } else if (act === 'pause') togglePause();
   else if (act === 'workshop') $('#workshop').hidden = !$('#workshop').hidden;
 });
@@ -382,17 +491,25 @@ showStep();
 $('#ws-close').addEventListener('click', () => { $('#workshop').hidden = true; });
 
 const mix = $('#mix');
-const slider = (label, value, on) => {
+const knobs = {};        // Workshop inputs by Invisible Hands id, so the screen follows remote moves
+const slider = (label, value, on, hid, max = 1.2) => {
   const row = document.createElement('label');
   row.className = 'row';
-  row.innerHTML = `${label} <input type="range" min="0" max="1.2" step="0.01" value="${value}">`;
-  row.querySelector('input').addEventListener('input', (e) => on(Number(e.target.value)));
+  const name = document.createElement('span');
+  name.textContent = label;
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'range', min: 0, max, step: 0.01, value });
+  input.addEventListener('input', () => { on(Number(input.value)); if (hid) hands.recenter(hid); });
+  row.append(name, input);
   mix.append(row);
+  if (hid) { knobs[hid] = input; name.append(hands.tag(hid)); }
 };
 slider('Master', cfg.master, (v) => { cfg.master = v; audio.setMaster(v); save(); });
 for (const l of LAYERS) {
-  slider(l.name, audio.levels[l.id], (v) => { cfg.levels[l.id] = v; audio.setLevel(l.id, v); save(); });
+  slider(l.name, audio.levels[l.id], (v) => { cfg.levels[l.id] = v; audio.setLevel(l.id, v); save(); }, 'level-' + l.id);
 }
+slider('Echo', audio.echo, (v) => audio.setEcho(v), 'echo', 1);
+slider('Space', audio.space, (v) => audio.setSpace(v), 'space', 1);
 
 const moodSeg = $('#mood-seg');
 for (const [id, m] of Object.entries(MOODS)) {
@@ -437,6 +554,7 @@ $('#workshop').addEventListener('click', async (e) => {
     cfg[key] = Number(b.dataset.val);
     if (key === 'clock') { dishSim.cfg.clock = cfg.clock; if (fruitSim) fruitSim.cfg.clock = cfg.clock; }
   }
+  hands.recenter({ mood: 'scale', style: 'voicing', speed: 'speed', clock: 'lifeClock' }[key]);
   paintOpts(); save();
 });
 
@@ -448,6 +566,7 @@ const bind = (id, key, apply, isCheck) => {
     cfg[key] = isCheck ? el.checked : Number(el.value);
     if (out) out.textContent = cfg[key];
     apply(cfg[key]); save();
+    if (id === 'bpm') hands.recenter('tempo');
   });
 };
 bind('quant', 'quant', (v) => { audio.quant = v; }, true);
@@ -456,11 +575,12 @@ bind('maxWorms', 'maxWorms', (v) => { dishSim.cfg.maxWorms = v; if (fruitSim) fr
 bind('autoFeed', 'autoFeed', (v) => { dishSim.cfg.autoFeed = v; if (fruitSim) fruitSim.cfg.autoFeed = v; }, true);
 bind('autoReseed', 'autoReseed', (v) => { dishSim.cfg.autoReseed = v; if (fruitSim) fruitSim.cfg.autoReseed = v; }, true);
 
-$('#pred-plus').addEventListener('click', () => { if (sim.preds.length < 4) sim.addPredator(); updateCounts(); });
-$('#pred-minus').addEventListener('click', () => { sim.removePredator(); updateCounts(); });
+$('#pred-plus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); if (sim.preds.length < 4) sim.addPredator(); updateCounts(); });
+$('#pred-minus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); sim.removePredator(); updateCounts(); });
 $('#new-plate').addEventListener('click', () => { seed(); say(inFruit() ? 'A fresh start.' : 'A fresh plate.'); });
-$('#call-carrier').addEventListener('click', () => { if (inFruit()) sim.callCarrier(); });
-$('#move-on').addEventListener('click', () => { if (inFruit()) { sim.moveOn(); say('Everyone seals up and catches a ride.'); } });
+const moveOnNow = () => { if (inFruit() && !sim.transition) { sim.moveOn(); say('Everyone seals up and catches a ride.'); } };
+$('#call-carrier').addEventListener('click', visitorNow);
+$('#move-on').addEventListener('click', moveOnNow);
 $('#habitat-sel').addEventListener('change', (e) => { cfg.habitat = e.target.value; save(); if (inFruit()) { seed(); paintOpts(); } });
 $('#clear-fungus').addEventListener('click', () => {
   for (const w of sim.worms) if (w.state === 'X') {
@@ -482,10 +602,26 @@ $('#midi-on').addEventListener('click', async () => {
 });
 $('#midi-port').addEventListener('change', (e) => { midi.select(e.target.value); audio.retune(); });
 
+// the Invisible Hands mark on everything a remote hand can move
+const tagOn = (sel, id) => { const el = $(sel); if (el) el.append(hands.tag(id)); };
+tagOn('#speed-label', 'speed');
+tagOn('#clock-label', 'lifeClock');
+tagOn('#bpm-label', 'tempo');
+tagOn('#voicing-sum', 'voicing');
+tagOn('#harmony-sum', 'scale');
+tagOn('#hunters-label', 'hunters');
+tagOn('#call-carrier', 'visitor');
+tagOn('#move-on', 'moveOn');
+tagOn('#dock button[data-act="worm"]', 'worm');
+tagOn('#dock button[data-act="fungus"]', 'visitor');
+tagOn('#dock button[data-act="carrier"]', 'visitor');
+$('#hands-panel').append(hands.panel());
+$('#top').append(hands.badge());
+
 paintOpts();
 paintHint();
 updateCounts();
 
 // handle for poking at the plate from the console
-window.nematone = { sim, audio, view, cfg, setWorld, reseed: seed, get view3() { return view3; } };
+window.nematone = { sim, audio, view, cfg, setWorld, hands, outs, reseed: seed, get view3() { return view3; } };
 if (cfg.world === 'fruit') setWorld('fruit').then(seed);

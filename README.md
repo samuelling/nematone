@@ -106,6 +106,48 @@ The strip along the bottom is the score as it is written: state changes, bass, s
 - Hunters are immune to the fungus and do not breed, to keep the piece stable.
 - Every pitch, scale and timbre choice.
 
+## Invisible Hands
+
+Nematone speaks [Invisible Hands](https://linglab.org/invisiblehands/), so another app (MEGA·CV, the console, any of the others) can turn its controls over the internet, and can use the plate as a modulation source. Nothing connects until you join a room: open the **Hands** badge at the top right, or Workshop → Invisible Hands, or load the page with `?room=<code>`. Controls that can be moved remotely carry the small hand mark.
+
+Every value on the wire is 0..1. The ids below are fixed; saved patches in other apps depend on them.
+
+| Control | id | What 0..1 means |
+| --- | --- | --- |
+| Plate speed | `speed` | 0.25× to 4×, exponential (0.5 = 1×) |
+| Life clock | `lifeClock` | 1× to 20× life speed, exponential |
+| Tempo | `tempo` | 60 to 150 bpm |
+| Voicing | `voicing` | six equal steps: Rack, Glass, Chip, Woodshop, Gamelan, Nebula |
+| Scale | `scale` | five equal steps: Tidepool, Daybreak, Ember, Lantern, Pelog |
+| Layer levels | `level-pad` `level-bass` `level-perc` `level-pump` `level-egg` `level-pred` | 0 to 1 (the master volume is not offered) |
+| Echo | `echo` | tape-echo feedback, 0.5 = the voicing's own setting |
+| Space | `space` | reverb amount, 0.5 = the voicing's own setting |
+| Hunters | `hunters` | 0 to 4 *Pristionchus*, arriving or leaving one at a time |
+| Zoom | `zoom` | dish: 1× to 3×; wild: far to close |
+| Spin | `spin` | wild only: orbit speed and direction, 0.5 = still |
+| Drop food | `feed` | trigger: a lawn or bloom somewhere new |
+| Add a worm | `worm` | trigger |
+| Visitor | `visitor` | trigger: a ring-trap fungus in the dish, the isopod in the wild |
+| Follow the next worm | `follow` | trigger: steps the close-up through the worms, then lets go |
+| Next home | `moveOn` | trigger, wild only: everyone seals up and rides on |
+
+Triggers fire when the value rises past 0.5. Switching worlds, picking a home, new plate and the clear buttons are left out on purpose: a stray LFO should not be able to wipe the colony.
+
+| Output | id | |
+| --- | --- | --- |
+| Population | `population` | live worms against the ceiling |
+| Food left | `food` | lawns standing in the dish; the home's reserve in the wild (a slow ramp down over each home) |
+| Threat | `threat` | the most frightened worm |
+| Hunt | `hunt` | the keenest hunter |
+| Worms reversing | `reversing` | fraction backing up: jumps on touch and attack |
+| Worms dwelling | `dwelling` | fraction grazing rather than roaming |
+| Body wave | `wave` | one worm's undulation (the one in the close-up, else the first): a living LFO that stalls, reverses and speeds up |
+| Egg-laying | `laying` | high while any worm is in an active egg-laying bout |
+| Bite | `bite` | jumps to 1 on a bite and decays in about half a second |
+| Dauers | `dauers` | fraction of the colony sealed up |
+
+To try it: open `https://linglab.org/nematone/?room=<code>` and `https://linglab.org/invisiblehands/console/?room=<code>` with the same code. For a local relay, add `&relay=ws://localhost:8787`. The library is vendored unchanged at `js/vendor/invisible-hands.js`.
+
 ## MIDI out
 
 Workshop → MIDI out. Channel 1 chord voices (held), 2 bass, 3 egg-laying, 4 hunters, 10 percussion (GM notes 37, 38, 42, 70, 76).

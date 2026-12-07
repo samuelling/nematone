@@ -165,6 +165,9 @@ export class Renderer3 {
     this.controls.autoRotateSpeed = 0.35;
     this.controls.rotateSpeed = 0.6;
     this.focusDist = null;
+    this.spin = 0.35;      // orbit speed
+    this.zoomMul = 1;      // camera distance, as a multiple of the fitted distance
+    this.zoomHold = 0;
     this.trail = [];
     this.trailLast = new Map();
     this.ripples = [];
@@ -320,8 +323,12 @@ export class Renderer3 {
       this.controls.target.set(0, 0, 0);
       this.camera.position.copy(dir.normalize().multiplyScalar(this.homeDist));
       this.wasFocused = false;
+      this.zoomMul = 1;
     }
   }
+
+  getZoom() { return this.camera.position.distanceTo(this.controls.target) / this.homeDist; }
+  setZoom(mul) { this.zoomMul = mul; this.zoomHold = 2; }
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
@@ -400,16 +407,17 @@ export class Renderer3 {
         this.tmpV.subVectors(cam.position, ctl.target).multiplyScalar((d + (want - d) * Math.min(1, dt * 2)) / d);
         cam.position.copy(ctl.target).add(this.tmpV);
       }
-      ctl.autoRotateSpeed = 0.15;
+      ctl.autoRotateSpeed = this.spin * 0.43;
       this.wasFocused = true;
     } else {
       const k = Math.min(1, dt * 1.5);
       ctl.target.multiplyScalar(1 - k);
-      ctl.autoRotateSpeed = 0.35;
-      // drift back to a distance that fits the whole fruit, unless the viewer zoomed
-      if (this.wasFocused) {
+      ctl.autoRotateSpeed = this.spin;
+      // drift back to the fitted distance after following a worm, or to where a remote hand holds the zoom
+      if (this.wasFocused || this.zoomHold > 0) {
+        this.zoomHold -= dt;
         const d = cam.position.distanceTo(ctl.target);
-        const want = this.homeDist;
+        const want = Math.max(ctl.minDistance, this.homeDist * this.zoomMul);
         if (Math.abs(d - want) > 4) {
           this.tmpV.subVectors(cam.position, ctl.target).multiplyScalar((d + (want - d) * Math.min(1, dt * 1.5)) / d);
           cam.position.copy(ctl.target).add(this.tmpV);

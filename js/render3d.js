@@ -1,12 +1,13 @@
-// Nematone — the rotting fruit in 3D, in Night Print: a dark room, a pale
-// fresnel skin, the flesh as faint photogram cells and fibres, bacteria as
+// Nematone — the wild in 3D, in Night Print: a dark room, the home's skin as
+// a pale rim-lit shell, its flesh as faint photogram cells and fibres, stones
+// and seeds as dark solids, bacteria as
 // drifting clouds of light, worms as pale glowing bodies with cyan neurons,
 // and the hunter's ember as the only warm colour.
 
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { NPTS, NEURONS, N, MOTOR } from './sim.js';
-import { RF, add, mul, sub, len, norm, cross, perp, randUnit } from './sim3d.js';
+import { add, mul, sub, len, norm, cross, randUnit } from './sim3d.js';
 
 const TAU = Math.PI * 2;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -160,7 +161,6 @@ export class Renderer3 {
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
     this.controls.minDistance = 90;
-    this.controls.maxDistance = 1500;
     this.controls.autoRotate = true;
     this.controls.autoRotateSpeed = 0.35;
     this.controls.rotateSpeed = 0.6;
@@ -176,7 +176,31 @@ export class Renderer3 {
     this.tmpS = new THREE.Vector3();
 
     const glow = texture('glow'), ring = texture('ring'), dot = texture('dot');
-    this.buildFruit(ring, dot);
+    this.ringTex = ring;
+    this.hab = null;
+    this.homeObjs = [];
+    this.skinGeo = new Map();
+    this.bound = 270;
+    this.skinMat = new THREE.ShaderMaterial({
+      uniforms: { fade: this.fadeU },
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+      fragmentShader: `uniform float fade; varying vec3 vN; varying vec3 vV;
+        void main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); float a = pow(f, 3.0) * 0.32 + 0.01; gl_FragColor = vec4(vec3(0.62,0.86,1.0), a * fade); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    // stones, seeds and hollows: dark, solid, rim-lit; they hide what is behind them
+    this.solidMat = new THREE.ShaderMaterial({
+      uniforms: { fade: this.fadeU },
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+      fragmentShader: `uniform float fade; varying vec3 vN; varying vec3 vV;
+        void main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
+          vec3 c = mix(vec3(0.016,0.05,0.10), vec3(0.30,0.52,0.72), pow(f, 2.5));
+          gl_FragColor = vec4(mix(vec3(0.008,0.02,0.043), c, fade), 1.0); }`,
+    });
+    this.solidGeo = new THREE.SphereGeometry(1, 28, 18);
+    this.fibMat = new THREE.LineBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false });
 
     this.dotTex = dot;
 
@@ -199,57 +223,104 @@ export class Renderer3 {
     this.sparks = new PointLayer(300, glow, this);
 
     this.resize();
-    this.camera.position.set(0.34, 0.24, 0.91).normalize().multiplyScalar(this.homeDist);
+    this.fitCamera(true);
   }
 
-  buildFruit(ring, dot) {
-    // skin: brightest at the rim, like a print of a sphere
-    const skin = new THREE.Mesh(
-      new THREE.SphereGeometry(RF + 2, 72, 48),
-      new THREE.ShaderMaterial({
-        uniforms: { fade: this.fadeU },
-        vertexShader: `varying vec3 vN; varying vec3 vV;
-          void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
-        fragmentShader: `uniform float fade; varying vec3 vN; varying vec3 vV;
-          void main(){ float f = 1.0 - abs(dot(vN, vV)); float a = pow(f, 3.0) * 0.55 + 0.015; gl_FragColor = vec4(vec3(0.62,0.86,1.0), a * fade); }`,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
-      }),
-    );
-    this.scene.add(skin);
-    this.skin = skin;
+  // Build the current home: skin, speckles, flesh cells, fibres and solids.
+  setHabitat(hab) {
+    for (const o of this.homeObjs) {
+      this.scene.remove(o);
+      if (o.userData.own) { o.geometry.dispose(); if (o.userData.ownMat) o.material.dispose(); }
+    }
+    this.homeObjs = [];
+    this.hab = hab;
+    this.tall = hab.ext[1];
+    // frame long thin homes a little closer than their full length
+    this.bound = 0.7 * hab.bound + 0.3 * hab.ext.slice().sort((x, y) => x - y)[1];
+    const keep = (o, own = false, ownMat = false) => { o.userData.own = own; o.userData.ownMat = ownMat; this.scene.add(o); this.homeObjs.push(o); return o; };
 
-    // lenticels on the skin, and parenchyma cells and fibres inside
-    const cells = new PointLayer(2600, dot, this);
-    for (let i = 0; i < 1600; i++) {
-      const p = mul(randUnit(), RF + 2 + Math.random() * 2);
-      cells.push(p, PALE, 2 + Math.random() * 3, 0.12 + Math.random() * 0.18);
+    let geo = this.skinGeo.get(hab.id);
+    if (!geo) {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(hab.mesh.pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(hab.mesh.nrm, 3));
+      geo.setIndex(new THREE.BufferAttribute(hab.mesh.idx, 1));
+      this.skinGeo.set(hab.id, geo);
     }
-    cells.end();
-    const flesh = new PointLayer(700, ring, this);
-    for (let i = 0; i < 380; i++) {
-      const p = mul(randUnit(), RF * Math.cbrt(Math.random()) * 0.97);
-      flesh.push(p, [0.55, 0.78, 1.0], 26 + Math.random() * 46, 0.022 + Math.random() * 0.035);
+    const skin = keep(new THREE.Mesh(geo, this.skinMat));
+    skin.frustumCulled = false;
+
+    for (const sd of hab.solids) {
+      const m = keep(new THREE.Mesh(this.solidGeo, this.solidMat));
+      m.position.set(sd.c[0], sd.c[1], sd.c[2]);
+      m.scale.set(sd.r[0], sd.r[1], sd.r[2]);
     }
+
+    // pores on the skin
+    const nSpeck = Math.round(Math.min(2400, Math.max(600, hab.bound * hab.bound * 0.018)));
+    const speck = new PointLayer(nSpeck, this.dotTex, this);
+    for (let i = 0; i < nSpeck; i++) speck.push(hab.skinPoint(), PALE, 2 + Math.random() * 3, 0.12 + Math.random() * 0.18);
+    speck.end();
+    keep(speck.obj, true, true);
+
+    // cells in the flesh
+    const nCell = Math.round(Math.min(700, Math.max(120, 380 * hab.room ** 3)));
+    const flesh = new PointLayer(nCell, this.ringTex, this);
+    const cellMax = Math.max(26, hab.inradius * 0.9);
+    for (let i = 0; i < nCell; i++) flesh.push(hab.sample(3), [0.55, 0.78, 1.0], Math.min(26 + Math.random() * 46, cellMax), 0.022 + Math.random() * 0.035);
     flesh.end();
-    // vascular strands: long, gently curving fibres through the flesh
-    const fib = new THREE.Group();
-    const fmat = new THREE.LineBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false });
-    for (let k = 0; k < 14; k++) {
-      const a = randUnit(), b = randUnit();
-      const pts = [];
-      for (let i = 0; i <= 6; i++) {
-        const t = i / 6;
-        let p = add(mul(a, (1 - t) * RF * 0.95), mul(b, t * RF * 0.95));
-        p = add(p, mul(randUnit(), 30 * Math.sin(Math.PI * t)));
-        if (len(p) > RF * 0.97) p = mul(norm(p), RF * 0.97);
-        pts.push(new THREE.Vector3(p.x, p.y, p.z));
+    keep(flesh.obj, true, true);
+
+    // strands: along the grain in stems, wandering in fruit
+    const line = (pts) => {
+      if (pts.length < 3) return;
+      const curve = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(q.x, q.y, q.z)));
+      keep(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(60)), this.fibMat), true);
+    };
+    if (hab.fibres === 'axial') {
+      const ax = hab.ext.indexOf(Math.max(...hab.ext)), key = 'xyz'[ax];
+      for (let k = 0; k < 20; k++) {
+        const start = hab.sample(6), fwd = [], back = [];
+        for (const [arr, sgn] of [[fwd, 1], [back, -1]]) {
+          let q = { ...start };
+          for (let i = 0; i < 60; i++) {
+            q = { x: q.x + (Math.random() - 0.5) * 5, y: q.y + (Math.random() - 0.5) * 5, z: q.z + (Math.random() - 0.5) * 5 };
+            q[key] += sgn * 22;
+            if (hab.field(q) > -5) break;
+            arr.push(q);
+          }
+        }
+        line([...back.reverse(), start, ...fwd]);
       }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(60));
-      fib.add(new THREE.Line(geo, fmat));
+    } else {
+      const n = Math.round(14 * Math.max(0.7, hab.room));
+      for (let k = 0; k < n; k++) {
+        const a = hab.sample(4), b = hab.sample(4), pts = [];
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          pts.push(hab.pullIn(add(add(mul(a, 1 - t), mul(b, t)), mul(randUnit(), 30 * Math.sin(Math.PI * t))), 4));
+        }
+        line(pts);
+      }
     }
-    this.scene.add(fib);
-    this.fibMat = fmat;
+
+    this.clear();
+    this.fitCamera(true);
+  }
+
+  fitCamera(jump) {
+    const vf = (this.camera.fov * Math.PI) / 360;
+    const hf = Math.atan(Math.tan(vf) * this.camera.aspect);
+    // spinning never shortens a tall home, so its height must always fit
+    this.homeDist = Math.max((this.bound * 1.12) / Math.sin(Math.min(vf, hf)), ((this.tall || 0) * 1.2) / Math.sin(vf));
+    this.controls.maxDistance = this.homeDist * 2.4;
+    if (jump) {
+      const dir = this.camera.position.clone().sub(this.controls.target);
+      if (dir.lengthSq() < 1) dir.set(0.34, 0.24, 0.91);
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.copy(dir.normalize().multiplyScalar(this.homeDist));
+      this.wasFocused = false;
+    }
   }
 
   resize() {
@@ -261,9 +332,7 @@ export class Renderer3 {
     this.camera.updateProjectionMatrix();
     this.scaleU.value = (h * dpr) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.w = w; this.h = h;
-    const vf = (this.camera.fov * Math.PI) / 360;
-    const hf = Math.atan(Math.tan(vf) * this.camera.aspect);
-    this.homeDist = (RF * 1.12) / Math.sin(Math.min(vf, hf));
+    this.fitCamera(false);
   }
 
   clear() {
@@ -289,7 +358,7 @@ export class Renderer3 {
       case 'board': this.ripple(e.c.pos, WHITE, 70, 1.4); break;
       case 'dauer': this.ripple(w.mid, CYAN, 36, 1.6); break;
       case 'recover': this.ripple(w.mid, WHITE, 44, 1.4); break;
-      case 'newFruit': this.clear(); break;
+      case 'newFruit': if (e.hab !== this.hab) this.setHabitat(e.hab); else this.clear(); break;
     }
   }
 
@@ -311,6 +380,8 @@ export class Renderer3 {
 
   draw(sim, dt, now, focus) {
     const cam = this.camera, ctl = this.controls;
+    if (sim.hab !== this.hab) this.setHabitat(sim.hab);
+    const hab = this.hab;
     const fade = 1 - (sim.fade ? sim.fade() : 0);
     this.fadeU.value = fade;
     this.isoMat.opacity = fade;
@@ -354,9 +425,10 @@ export class Renderer3 {
       let c = this.bloomCache.get(p.id);
       if (!c) {
         c = { vis: 0, pts: [] };
-        for (let i = 0; i < 520; i++) {
-          const r = p.r * Math.pow(Math.random(), 0.6) * 0.95;
-          c.pts.push({ o: mul(randUnit(), r), s: 1.5 + Math.random() * 3, a: 0.2 + Math.random() * 0.5, ph: Math.random() * TAU });
+        for (let i = 0; i < 700 && c.pts.length < 520; i++) {
+          const o = mul(randUnit(), p.r * Math.pow(Math.random(), 0.6) * 0.95);
+          if (hab.field({ x: p.x + o.x, y: p.y + o.y, z: p.z + o.z }) > -3) continue;   // bacteria stay in the flesh
+          c.pts.push({ o, s: 1.5 + Math.random() * 3, a: 0.2 + Math.random() * 0.5, ph: Math.random() * TAU });
         }
         this.bloomCache.set(p.id, c);
       }
@@ -459,19 +531,17 @@ export class Renderer3 {
     // the isopod
     let segs = 0;
     const c = sim.carrier;
-    if (c) {
-      const up = c.dirOnSphere, ic = this.iso.instanceColor;
-      const nSeg = 11, spacing = 0.032;
+    if (c && c.hist.length) {
+      const ic = this.iso.instanceColor, hist = c.hist, last = hist.length - 1;
+      const nSeg = Math.min(11, hist.length);
       for (let k = 0; k < nSeg; k++) {
-        const s = c.s - k * spacing;
-        const dirS = add(mul(c.T, Math.cos(s)), mul(c.u, Math.sin(s)));
-        const tan = norm(add(mul(c.T, -Math.sin(s)), mul(c.u, Math.cos(s))));
-        const side = norm(cross(tan, dirS));
-        const t = k / (nSeg - 1);
+        const hq = hist[last - k], tan = hq.tan, up = hq.n;
+        const side = norm(cross(tan, up));
+        const t = k / 10;
         const width = 26 * Math.sin(Math.PI * (0.15 + 0.75 * t)) + 4;
-        const pos = mul(dirS, RF + 8 + width * 0.25);
+        const pos = add(hq.pos, mul(up, width * 0.25 - 2));
         const basis = new THREE.Matrix4().makeBasis(
-          new THREE.Vector3(tan.x, tan.y, tan.z), new THREE.Vector3(dirS.x, dirS.y, dirS.z), new THREE.Vector3(side.x, side.y, side.z));
+          new THREE.Vector3(tan.x, tan.y, tan.z), new THREE.Vector3(up.x, up.y, up.z), new THREE.Vector3(side.x, side.y, side.z));
         Q.setFromRotationMatrix(basis);
         P.set(pos.x, pos.y, pos.z);
         S.set(8.5, width * 0.3, width * 0.5);
@@ -485,11 +555,10 @@ export class Renderer3 {
       ic.needsUpdate = true;
       // its passengers ride on its back
       for (let i = 0; i < c.riders.length; i++) {
-        const s = c.s - (2 + i * 1.3) * spacing;
-        const dirS = add(mul(c.T, Math.cos(s)), mul(c.u, Math.sin(s)));
-        this.neurons.push(mul(dirS, RF + 22), WHITE, 10, 0.8);
+        const hq = hist[Math.max(0, last - 2 - Math.round(i * 1.5))];
+        this.neurons.push(add(hq.pos, mul(hq.n, 13)), WHITE, 10, 0.8);
       }
-      this.halos.push(mul(up, RF + 14), PALE, 140, 0.05);
+      this.halos.push(add(c.pos, mul(c.n, 6)), PALE, 140, 0.05);
     }
     this.iso.count = segs;
     this.halos.end();
@@ -535,9 +604,7 @@ export class Renderer3 {
     ray.setFromCamera(new THREE.Vector2((px / this.w) * 2 - 1, -(py / this.h) * 2 + 1), this.camera);
     const o = ray.ray.origin, d = ray.ray.direction;
     const t = -(o.x * d.x + o.y * d.y + o.z * d.z);
-    let p = { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t };
-    if (len(p) > RF * 0.7) p = mul(norm(p), RF * 0.7);
-    return p;
+    return { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t };
   }
 
   dispose() {

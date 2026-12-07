@@ -46,15 +46,22 @@
 
     <div class="step" data-step="0">
       <h1>Choose the world</h1>
-      <p>Where the worms live. The dish is the lab. The fruit is where they live in the wild, with the whole life cycle.</p>
+      <p>Where the worms live. The dish is the lab. The wild is everything they really live on, in 3D, with the whole life cycle.</p>
       <div class="opts" data-key="world">
         <button type="button" data-val="dish"><b>Petri dish</b><span>A flat agar plate with lawns, fungus and hunters.</span></button>
-        <button type="button" data-val="fruit"><b>Rotting fruit</b><span>A 3D world that rots, booms and busts. Dauers ride isopods to the next fruit, and the key moves up a fifth.</span></button>
+        <button type="button" data-val="fruit"><b>In the wild</b><span>Rotting fruit, stems, compost, mushrooms, snails. Each home booms and busts, then dauers ride an isopod to the next one and the key moves up a fifth.</span></button>
       </div>
     </div>
 
+    <div class="step" data-step="home" data-world="fruit" hidden>
+      <h1>Choose the first home</h1>
+      <p>Where the first dauers land. After that, the isopod decides.</p>
+      <div class="homes" data-key="habitat" id="home-opts"></div>
+      <p class="quiet" id="home-blurb"></p>
+    </div>
+
     <div class="step" data-step="1" hidden>
-      <h1>Seed the plate</h1>
+      <h1>Seed the colony</h1>
       <p>Each worm is one voice. Its crawl is the bass, its senses are the percussion, and its place in the chord shifts every time it turns.</p>
       <div class="opts" data-key="worms">
         <button type="button" data-val="3"><b>Trio</b><span>Three worms. You can hear each animal.</span></button>
@@ -87,7 +94,7 @@
 
     <div class="step" data-step="5" hidden>
       <h1>Listen</h1>
-      <p><b>Tap a worm</b> to follow it and hear it up close.<br><b>Tap empty space</b> to drop food. Worms carry a lawn's chord with them when they leave.<span class="only-fruit"><br><b>Drag</b> to turn the fruit.</span></p>
+      <p><b>Tap a worm</b> to follow it and hear it up close.<br><b>Tap empty space</b> to drop food. Worms carry a lawn's chord with them when they leave.<span class="only-fruit"><br><b>Drag</b> to turn it. Pinch or scroll to zoom.</span></p>
       <p class="quiet">Headphones help: each voice sits where its worm is on the plate. The strip along the bottom is the score being written.</p>
     </div>
 
@@ -131,7 +138,10 @@
     </details>
     <details>
       <summary>Ecology</summary>
-      <div class="seg grid two" data-key="world"><button type="button" data-val="dish">Petri dish</button><button type="button" data-val="fruit">Rotting fruit</button></div>
+      <div class="seg grid two" data-key="world"><button type="button" data-val="dish">Petri dish</button><button type="button" data-val="fruit">In the wild</button></div>
+      <label class="row only-fruit">Home <select id="habitat-sel"></select></label>
+      <p class="note only-fruit" id="habitat-note"></p>
+      <label class="row only-fruit">After each ride <span class="seg" data-key="journey"><button type="button" data-val="wander">A new kind of home</button><button type="button" data-val="stay">The same kind</button></span></label>
       <p class="note">Worms breed by themselves: each is a self-fertilising hermaphrodite, as in the animal. Eggs laid while the plate is under its cap glow gold and hatch; past the cap they are laid unfertilised and fade.</p>
       <label class="row">Most worms <input type="range" id="maxWorms" min="3" max="16" step="1"><output id="maxWorms-out"></output></label>
       <label class="row">Hunters <span class="stepper"><button type="button" id="pred-minus">−</button><output id="pred-out">0</output><button type="button" id="pred-plus">+</button></span></label>
@@ -141,6 +151,7 @@
         <button type="button" id="new-plate">New plate</button>
         <button type="button" id="clear-fungus" class="only-dish">Clear fungus</button>
         <button type="button" id="call-carrier" class="only-fruit">Call an isopod</button>
+        <button type="button" id="move-on" class="only-fruit">Move to the next home</button>
         <button type="button" id="clear-tracks">Wipe tracks</button>
       </div>
     </details>
@@ -153,7 +164,7 @@
     <details>
       <summary>What is real here</summary>
       <p class="note"><b>From the animal:</b> the forward / reverse / turn loop, the half-second body wave, roaming and dwelling (serotonin and PDF), turning more when food odour falls and steering up the gradient, the nose-touch and bite escape through ASH, pumping rates, self-fertilising hermaphrodites, the two-phase egg-laying clock run by HSN, and <i>Pristionchus</i> biting adults off lawns and killing larvae. Ring-forming fungi really do snare worms, and touch helps them escape.</p>
-      <p class="note"><b>In the fruit:</b> wild <i>C. elegans</i> live in rotting fruit and stems, not soil. Populations boom on a fresh fruit and bust when the bacteria run out; crowded, hungry larvae become dauers, which climb to a surface, stand on their tails and wave (nictation) until an invertebrate carries them off. In 3D, worms also roll their bending plane during turns.</p>
+      <p class="note"><b>In the wild:</b> wild <i>C. elegans</i> live in rotting fruit and thick stems, compost, decaying mushrooms and leaf litter, and travel on snails, slugs and isopods; each home says how well it is documented. Sizes are not to scale: a real apple is about eighty worm-lengths across. Populations boom on a fresh fruit and bust when the bacteria run out; crowded, hungry larvae become dauers, which climb to a surface, stand on their tails and wave (nictation) until an invertebrate carries them off. In 3D, worms also roll their bending plane during turns.</p>
       <p class="note"><b>Invented:</b> neuron brightness is read off behaviour rather than computed from the wiring diagram. Encounters are rule-based. All of the note choices are mine.</p>
     </details>
   </div>

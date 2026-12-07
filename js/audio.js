@@ -188,7 +188,8 @@ export class AudioEngine {
     this.midi = null;
     this.pumpBudget = 0;
     this.nWorms = 1;
-    this.shift = 0;      // key change per fruit, in semitones
+    this.shift = 0;      // key change per home, in semitones
+    this.room = 1;       // reverb length follows the size of the home
     this.panScale = 1;
   }
 
@@ -276,7 +277,8 @@ export class AudioEngine {
   applyFx() {
     if (!this.ctx) return;
     const ctx = this.ctx, fx = this.style.fx, now = ctx.currentTime;
-    const len = Math.floor(ctx.sampleRate * fx.rev);
+    const revLen = fx.rev * this.room;
+    const len = Math.floor(ctx.sampleRate * revLen);
     const ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const d = ir.getChannelData(c);
@@ -294,13 +296,20 @@ export class AudioEngine {
     if (this.conv) { const old = this.conv; setTimeout(() => old.disconnect(), 200); }
     this.conv = conv;
     // longer rooms build up more energy; keep the wet level comparable
-    this.revOut.gain.setTargetAtTime(fx.revWet / Math.sqrt(fx.rev / 2.4), now, 0.05);
+    this.revOut.gain.setTargetAtTime(fx.revWet / Math.sqrt(revLen / 2.4), now, 0.05);
     this.fb.gain.setTargetAtTime(fx.fb, now, 0.05);
     this.dlp.frequency.setTargetAtTime(fx.dlp, now, 0.05);
     this.delay.delayTime.setTargetAtTime(Math.min(1.9, this.grid * fx.dly), now, 0.3);
     this.wowG.gain.setTargetAtTime(fx.wow, now, 0.05);
     this.drive.gain.setTargetAtTime(fx.sat / 3, now, 0.05);
     this.trimOut.gain.setTargetAtTime(Math.tanh(3) / Math.tanh(fx.sat), now, 0.05);
+  }
+
+  setRoom(v) {
+    v = clamp(v, 0.6, 1.5);
+    if (Math.abs(v - this.room) < 0.02) return;
+    this.room = v;
+    this.applyFx();
   }
 
   setStyle(id) {
@@ -1144,8 +1153,9 @@ export class AudioEngine {
         break;
       }
       case 'newFruit': {
-        // a fresh fruit, a fifth higher
+        // a fresh home, a fifth higher, in a room its own size
         if (!e.first) { this.shift = ((this.shift + 7 + 6) % 12) - 6; this.retune(); }
+        if (e.hab) this.setRoom(e.hab.room);
         const t = this.q(2);
         this.mel(s.egg, 'pad', this.deg(0, 3), t, 0.2, -0.3, 4);
         this.mel(s.egg, 'pad', this.deg(this.fifth, 3), t + this.grid * 2, 0.16, 0.3, 4);

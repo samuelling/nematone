@@ -1,4 +1,5 @@
-// Nematone — the rotting fruit. A 3D world with the full life cycle.
+// Nematone — the wild. A 3D world with the full life cycle, lived out on any
+// of the homes in habitats.js (fruit, stems, compost, mushrooms, snails...).
 //
 // Worms keep the same nervous system and behavioural states as on the dish,
 // but their body now lives in 3D: each worm carries a heading and a bending
@@ -13,8 +14,7 @@
 //   up → it carries them to the next fruit, and the cycle starts again.
 
 import { Worm, NPTS, N } from './sim.js';
-
-export const RF = 270;                 // fruit cavity radius, world units
+import { getHabitat, randomHabitatId } from './habitats.js';
 const TAU = Math.PI * 2;
 
 const rnd = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
@@ -44,7 +44,6 @@ export const perp = (a) => {
   const t = Math.abs(a.x) < 0.9 ? V(1, 0, 0) : V(0, 1, 0);
   return norm(sub(t, mul(a, dot(t, a))));
 };
-const randInBall = (r) => mul(randUnit(), r * Math.cbrt(Math.random()));
 
 export class Worm3 extends Worm {
   constructor(sim, o = {}) {
@@ -117,7 +116,7 @@ export class Worm3 extends Worm {
     let ang;
     if (this.inward) {
       // aim back into the fruit: put the centre in the bending plane, then bend toward it
-      const target = norm(mul(this.head, -1));
+      const target = mul(this.sim.hab.grad(this.head), -1);
       const t = sub(target, mul(this.dir, dot(target, this.dir)));
       if (len(t) > 1e-3) this.D = norm(t);
       ang = Math.max(0.9, Math.acos(clamp(dot(this.dir, target), -1, 1)) + rnd(-0.3, 0.3));
@@ -172,7 +171,7 @@ export class Worm3 extends Worm {
   // Nictation is for leaving: only when this fruit has little left, or it is crowded.
   wantsRide() {
     const sim = this.sim;
-    return sim.totalFood < 0.7 || sim.reserve < 0.15 || sim.liveCount() >= sim.cfg.maxWorms - 2 || this.stateAge > 90;
+    return sim.totalFood < 0.7 || sim.reserve < 0.15 || sim.liveCount() >= sim.cap - 2 || this.stateAge > 90;
   }
 
   becomeDauer() {
@@ -194,7 +193,8 @@ export class Worm3 extends Worm {
   }
 
   startNictation() {
-    const n = norm(this.head), base = mul(n, RF + 1.5), u = perp(n);
+    const hab = this.sim.hab;
+    const base = hab.toSkin(this.head, 1.5), n = hab.gradOuter(base), u = perp(n);
     const ds = this.ds, pts = [];
     for (let i = 0; i < NPTS; i++) {
       const s = i * ds, lean = Math.pow(s / this.L, 2) * this.L * 0.22;
@@ -210,10 +210,13 @@ export class Worm3 extends Worm {
   }
 
   endNictation(quiet) {
-    const n = this.nict ? this.nict.n : norm(this.head);
+    const hab = this.sim.hab;
+    const n = this.nict ? this.nict.n : hab.gradOuter(this.head);
     const u = this.nict ? this.nict.u : perp(n);
+    const base = this.nict ? this.nict.base : hab.toSkin(this.head, 0);
     this.nict = null;
-    this.layBody(mul(n, RF - 12), norm(add(u, mul(n, -0.6))));
+    // dive back in head first, from where it stood
+    this.layBody(hab.pullIn(sub(base, mul(n, 22)), 16), norm(add(mul(n, -1), mul(u, 0.3))));
     this.state = 'F';
     this.stateT = 0;
     if (!quiet) this.emit('state', { from: 'N', to: 'F' });
@@ -261,7 +264,7 @@ export class Worm3 extends Worm {
         if (this.fleeT > 0) k *= -0.6;
         this.dir = norm(add(this.dir, mul(norm(gp), k * dt)));
       }
-      if (climb) this.dir = norm(add(this.dir, mul(norm(h), 0.35 * dt)));   // climb toward the skin
+      if (climb) this.dir = norm(add(this.dir, mul(sim.hab.gradOuter(h), 0.35 * dt)));   // climb toward the skin
       if (this.pred && this.prey) this.dir = norm(add(this.dir, mul(norm(sub(this.prey.mid, h)), 0.35 * dt)));
       this.orthoD();
     } else if (st === 'T') {
@@ -304,10 +307,10 @@ export class Worm3 extends Worm {
       }
     }
 
-    // the skin of the fruit
+    // walls: the skin of the home, or a stone, seed or hollow inside it
     const lead = st === 'R' ? this.pts[0] : this.pts[NPTS - 1];
-    if (len(lead) > RF - 12) {
-      if (this.dauer && !this.pred && st === 'F' && this.wantsRide()) { this.startNictation(); return; }
+    if (sim.hab.field(lead) > -12) {
+      if (this.dauer && !this.pred && st === 'F' && this.wantsRide() && sim.hab.skin(lead) > -14) { this.startNictation(); return; }
       if (st === 'R') this.enter('F');
       else if (st === 'F' || st === 'T') {
         this.act[N.ASH] = Math.max(this.act[N.ASH], 0.6);
@@ -341,6 +344,8 @@ export class Sim3 {
     this.world = 'fruit';
     this.eatRate = 0.0035;  // a crowd strips a bloom fast
     this.wantPreds = 1;
+    this.journey = 'wander';   // 'wander': each ride ends on a different kind of home; 'stay': the same kind
+    this.hab = getHabitat('apple');
     this.reset();
   }
 
@@ -365,41 +370,66 @@ export class Sim3 {
     this.transition = null;
     this.predT = 0;
     this.fruitNo = 0;
-    this.entry = randUnit();
     this.stats = { born: 0, eaten: 0, trapped: 0, aged: 0, bites: 0, eggs: 0, dauers: 0, rides: 0, fruits: 0 };
   }
 
-  seed({ worms = 6, preds = 1 } = {}) {
+  get cap() { return Math.max(4, Math.round(this.cfg.maxWorms * this.hab.cap)); }
+
+  seed({ worms = 6, preds = 1, habitat = 'apple' } = {}) {
     this.reset();
     this.wantPreds = preds;
     const arrivals = [];
     for (let i = 0; i < worms; i++) arrivals.push({ size: rnd(0.42, 0.5) });
-    this.newFruit(arrivals, true);
+    this.newFruit(arrivals, true, habitat === 'random' ? randomHabitatId() : habitat);
     this.events.length = 0;
   }
 
-  // A fresh fruit: new blooms, the riders arrive near where the isopod stopped.
-  newFruit(riders, first = false) {
+  nextHabitat() {
+    return this.journey === 'stay' ? this.hab.id : randomHabitatId(this.hab.id);
+  }
+
+  // leave now: whoever is alive seals up and rides (or three new dauers, if nobody is)
+  moveOn() {
+    if (this.transition) return;
+    const riders = this.worms.filter((w) => !w.dead).slice(0, 5).map((w) => ({ size: 0.45, key: w.key }));
+    while (riders.length < 3) riders.push({ size: 0.45 });
+    this.carrier = null;
+    this.transition = { t: 0, riders, done: false };
+  }
+
+  // A fresh home: new blooms, and the riders are dropped beside the first one.
+  newFruit(riders, first = false, habId = this.nextHabitat()) {
     for (const w of this.worms) w.dead = true;
     this.worms = [];
     this.preds = [];
     this.eggs = [];
     this.patches = [];
+    this.carrier = null;
     this.reserve = 1;
     this.fruitNo++;
     this.stats.fruits = this.fruitNo;
-    this.entry = randUnit();
-    const e = this.entry;
-    const t = perp(e);
-    this.addPatch(...xyz(mul(e, RF * 0.5)), 80, 0.75);
-    this.addPatch(...xyz(add(mul(e, -RF * 0.25), mul(t, RF * 0.45))), 70, 0.6);
-    this.addPatch(...xyz(add(mul(e, -RF * 0.3), mul(cross(e, t), -RF * 0.4))), 65, 0.5);
-    riders.forEach((r, i) => {
-      const pos = add(mul(e, RF * 0.5 + rnd(10, 50)), mul(randUnit(), 25));
-      this.addWorm({ pos, dir: norm(add(mul(e, -1), mul(randUnit(), 0.4))), dauer: true, size: r.size ?? 0.45, recoverNeed: first ? rnd(4, 16) : rnd(10, 30), key: this.patches[0].key });
+    const hab = (this.hab = getHabitat(habId));
+    // blooms: spread out, well inside
+    const r = clamp(hab.inradius * 1.1, 45, 80), spots = [];
+    const nBlooms = hab.cap >= 1.3 ? 4 : 3;
+    for (let b = 0; b < nBlooms; b++) {
+      let best = null, bd = -1;
+      for (let t = 0; t < 14; t++) {
+        const p = hab.sample(r * 0.7);
+        let d = 1e9;
+        for (const q of spots) d = Math.min(d, len(sub(p, q)));
+        if (d > bd) { bd = d; best = p; }
+      }
+      spots.push(best);
+      this.addPatch(best.x, best.y, best.z, r * (1 - b * 0.08), [0.75, 0.6, 0.5, 0.5][b]);
+    }
+    const p0 = this.patches[0];
+    riders.forEach((rd) => {
+      const pos = hab.pullIn(add(V(p0.x, p0.y, p0.z), mul(randUnit(), 25)), 14);
+      this.addWorm({ pos, dauer: true, size: rd.size ?? 0.45, recoverNeed: first ? rnd(4, 16) : rnd(10, 30), key: p0.key });
     });
     this.predT = this.wantPreds ? (first ? rnd(8, 20) : rnd(40, 80)) : 0;
-    this.events.push({ type: 'newFruit', n: riders.length, first, fruitNo: this.fruitNo });
+    this.events.push({ type: 'newFruit', n: riders.length, first, fruitNo: this.fruitNo, hab });
   }
 
   odor(x, y, z = 0) {
@@ -420,9 +450,7 @@ export class Sim3 {
   }
 
   addPatch(x, y, z = 0, r = 70, amount = 0.92) {
-    let c = V(x, y, z);
-    const max = RF - r * 0.7;
-    if (len(c) > max) c = mul(norm(c), max);
+    const c = this.hab.pullIn(V(x, y, z), r * 0.6);
     const key = this.keySeq[this.keyI++ % this.keySeq.length];
     const p = { id: this.nextId++, x: c.x, y: c.y, z: c.z, r, sig: r * 1.9, amount, key, seed: Math.random() };
     this.patches.push(p);
@@ -460,7 +488,7 @@ export class Sim3 {
   addWorm(o = {}) {
     if (!o.pos) {
       const p = this.patches[Math.floor(rnd(this.patches.length))];
-      o.pos = p ? add(V(p.x, p.y, p.z), mul(randUnit(), p.r * 0.6)) : randInBall(RF * 0.5);
+      o.pos = p ? this.hab.pullIn(add(V(p.x, p.y, p.z), mul(randUnit(), p.r * 0.6)), 14) : this.hab.sample(30);
     }
     const w = new Worm3(this, Object.assign({ voiceIdx: this.pickVoice() }, o));
     this.worms.push(w);
@@ -468,8 +496,8 @@ export class Sim3 {
   }
 
   addPredator() {
-    const e = randUnit();
-    const w = new Worm3(this, { kind: 'pristionchus', pos: mul(e, RF - 60), dir: norm(add(mul(e, -1), mul(randUnit(), 0.3))) });
+    const sp = this.hab.skinPoint(), e = this.hab.gradOuter(sp);
+    const w = new Worm3(this, { kind: 'pristionchus', pos: this.hab.pullIn(sub(sp, mul(e, 60)), 20), dir: norm(add(mul(e, -1), mul(randUnit(), 0.3))) });
     this.preds.push(w);
     this.events.push({ type: 'arrive', w });
     return w;
@@ -483,7 +511,7 @@ export class Sim3 {
 
   layEgg(w) {
     const p = w.mid;
-    const fertile = this.liveCount() + this.eggs.filter((e) => e.fertile).length < this.cfg.maxWorms;
+    const fertile = this.liveCount() + this.eggs.filter((e) => e.fertile).length < this.cap;
     const egg = {
       id: this.nextId++, x: p.x + rnd(-4, 4), y: p.y + rnd(-4, 4), z: p.z + rnd(-4, 4), t: 0,
       fertile, hatch: rnd(330, 420), key: w.key,
@@ -509,32 +537,30 @@ export class Sim3 {
     }
   }
 
-  // An isopod walks a great circle over the skin. Nictating dauers it brushes
-  // past climb aboard.
-  callCarrier(target, through) {
+  // An isopod walks over the skin, steering toward waiting dauers. Nictating
+  // dauers it brushes past climb aboard.
+  callCarrier(targets = []) {
     if (this.carrier || this.transition) return false;
-    const T = target ? norm(target) : randUnit();
-    // a great circle through two waiting dauers, when there are two
-    let u = perp(T);
-    if (through) {
-      const b = norm(through), q = sub(b, mul(T, dot(b, T)));
-      if (len(q) > 1e-3) u = norm(q);
+    const hab = this.hab;
+    let pos, tan;
+    const tangentAt = (p) => { const n = hab.gradOuter(p); return norm(cross(n, randUnit())); };
+    if (targets.length) {
+      // start some way off: walk away from the first dauer, then turn round
+      pos = hab.toSkin(targets[0], 10);
+      tan = tangentAt(pos);
+      for (let i = 0; i < 34; i++) {
+        pos = hab.toSkin(add(pos, mul(tan, 12)), 10);
+        const n = hab.gradOuter(pos);
+        tan = norm(sub(tan, mul(n, dot(tan, n))));
+      }
+      tan = mul(tan, -1);
+    } else {
+      pos = hab.toSkin(hab.skinPoint(), 10);
+      tan = tangentAt(pos);
     }
-    const span = rnd(1.2, 1.6);
-    this.carrier = { T, u, s0: -span, s1: span, t: 0, dur: rnd(26, 34), riders: [], step: 0, pos: null, tan: null, foot: 0 };
-    this.placeCarrier();
+    this.carrier = { pos, n: hab.gradOuter(pos), tan, targets: targets.slice(0, 4), t: 0, dur: 46, leaveT: targets.length ? null : rnd(22, 30), riders: [], step: 0, foot: 0, hist: [], lastHist: null };
     this.events.push({ type: 'carrier', c: this.carrier });
     return true;
-  }
-
-  placeCarrier() {
-    const c = this.carrier;
-    const s = c.s0 + (c.s1 - c.s0) * clamp(c.t / c.dur, 0, 1);
-    const dir = add(mul(c.T, Math.cos(s)), mul(c.u, Math.sin(s)));
-    c.s = s;
-    c.dirOnSphere = dir;
-    c.pos = mul(dir, RF + 10);
-    c.tan = norm(add(mul(c.T, -Math.sin(s)), mul(c.u, Math.cos(s))));
   }
 
   updateCarrier(dt) {
@@ -546,25 +572,47 @@ export class Sim3 {
       const waited = nict.some((w) => w.nict.t > 45);
       const ready = nict.length >= 3 || (nict.length >= 1 && (this.totalFood < 0.25 || waited));
       if (this.carrierCool <= 0 && ready) {
-        const a = nict[Math.floor(rnd(nict.length))];
-        const others = nict.filter((w) => w !== a);
-        const b = others.length ? others[Math.floor(rnd(others.length))] : null;
-        this.callCarrier(a.nict.base, b ? b.nict.base : null);
+        // visit them nearest-first
+        const left = nict.map((w) => w.nict.base), route = [left.splice(Math.floor(rnd(left.length)), 1)[0]];
+        while (left.length && route.length < 4) {
+          let bi = 0, bd = 1e9;
+          left.forEach((q, i) => { const d = len(sub(q, route[route.length - 1])); if (d < bd) { bd = d; bi = i; } });
+          route.push(left.splice(bi, 1)[0]);
+        }
+        this.callCarrier(route);
       } else if (this.wanderT <= 0) {
         this.wanderT = rnd(150, 260);
-        this.callCarrier(null); // just passing through
+        this.callCarrier(); // just passing through
       }
       return;
     }
-    const c = this.carrier;
+    const c = this.carrier, hab = this.hab;
     c.t += dt;
-    this.placeCarrier();
-    // footsteps: fourteen pairs of legs, a slow rolling gait
+    if (c.targets.length) {
+      const to = sub(c.targets[0], c.pos);
+      if (len(to) < 42) c.targets.shift();
+      else {
+        const flat = sub(to, mul(c.n, dot(to, c.n)));
+        if (len(flat) > 1e-3) c.tan = norm(add(c.tan, mul(norm(flat), 2.4 * dt)));
+      }
+      if (!c.targets.length && c.leaveT === null) c.leaveT = c.t + 7;
+    } else {
+      c.tan = norm(add(c.tan, mul(cross(c.n, c.tan), gauss() * Math.sqrt(dt) * 0.5)));
+    }
+    c.pos = hab.toSkin(add(c.pos, mul(c.tan, 34 * dt)), 10);
+    c.n = hab.gradOuter(c.pos);
+    c.tan = norm(sub(c.tan, mul(c.n, dot(c.tan, c.n))));
+    if (!c.lastHist || len(sub(c.pos, c.lastHist)) > 7) {
+      c.lastHist = c.pos;
+      c.hist.push({ pos: c.pos, n: c.n, tan: c.tan });
+      if (c.hist.length > 48) c.hist.shift();
+    }
+    // footsteps: fourteen legs, a slow rolling gait
     c.foot += dt * 3.2;
     if (c.foot >= 1) { c.foot -= 1; c.step++; this.events.push({ type: 'step', c, x: c.pos.x, k: c.step }); }
     for (const w of this.worms) {
       if (w.dead || w.state !== 'N') continue;
-      if (len(sub(w.nict.base, mul(c.dirOnSphere, RF + 1.5))) < 55) {
+      if (len(sub(w.nict.base, c.pos)) < 58) {
         c.riders.push({ size: w.size, key: w.key, id: w.id });
         w.dead = true;
         w.deadT = 99;
@@ -573,7 +621,7 @@ export class Sim3 {
         this.events.push({ type: 'board', w, c });
       }
     }
-    if (c.t >= c.dur) {
+    if (c.t >= c.dur || (c.leaveT !== null && c.t >= c.leaveT)) {
       this.events.push({ type: 'carrierGone', c, riders: c.riders.length });
       if (c.riders.length) this.transition = { t: 0, riders: c.riders, done: false };
       this.carrier = null;
@@ -601,7 +649,7 @@ export class Sim3 {
     }
 
     // the fruit rots: blooms grow while it has something left to give
-    this.reserve = Math.max(0, this.reserve - (dt * 0.0022 * clock) / 5);
+    this.reserve = Math.max(0, this.reserve - (dt * 0.0022 * clock) / 5 / this.hab.rich);
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const p = this.patches[i];
       p.amount += 0.012 * p.amount * (1 - p.amount) * dt * this.reserve;
@@ -615,7 +663,8 @@ export class Sim3 {
       if (this.feedT > 10) {
         this.feedT = 0;
         this.reserve -= 0.12;
-        this.addPatch(...xyz(randInBall(RF * 0.55)), rnd(60, 80), 0.4 + 0.5 * this.reserve);
+        const fp = this.hab.sample(50);
+        this.addPatch(fp.x, fp.y, fp.z, clamp(this.hab.inradius * 1.1, 45, 80), 0.4 + 0.5 * this.reserve);
       }
     } else this.feedT = 0;
     let food = 0;
@@ -654,6 +703,16 @@ export class Sim3 {
 
     for (const w of this.worms) w.step(dt);
     for (const p of this.preds) p.step(dt);
+
+    // nobody leaves through a wall
+    for (const w of [...this.worms, ...this.preds]) {
+      if (w.dead || w.state === 'N') continue;
+      const d = this.hab.field(w.head);
+      if (d > 6) {
+        const g = this.hab.grad(w.head), k = d + 14;
+        for (const q of w.pts) { q.x -= g.x * k; q.y -= g.y * k; q.z -= g.z * k; }
+      }
+    }
 
     // contacts
     const all = this.worms;
@@ -741,4 +800,3 @@ export class Sim3 {
   }
 }
 
-function xyz(v) { return [v.x, v.y, v.z]; }

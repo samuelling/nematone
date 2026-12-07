@@ -31,18 +31,33 @@ Each worm is one voice in an ensemble. Nothing is scripted: the arrangement is w
 
 **Petri dish** — the lab: a flat agar plate with lawns, ring-forming fungus and hunters.
 
-**Rotting fruit** — where *C. elegans* actually lives in the wild, in 3D, with the full life cycle:
+**In the wild** — everything *C. elegans* really lives on, in 3D, with the full life cycle. There are 29 homes to choose from, and the isopod carries the worms from one to the next:
 
-1. A few dauers arrive on a fresh fruit. Bacteria bloom as it rots.
+| Group | Homes |
+| --- | --- |
+| Orchard | Apple, pear, plum, peach, cherry, fig, orange, grape |
+| Garden | Tomato, pumpkin, butternut squash, courgette, strawberry, melon, potato |
+| Hedgerow stems | Hogweed stem, butterbur stalk, comfrey stem, arum stem |
+| Compost & forest floor | Compost heap, mushroom, leaf litter, rotten log |
+| Animals | Snail, slug |
+| Tropics | Banana, cacao pod, prickly pear, fallen flower |
+
+Each home has its own shape, and the shape matters: stones, seeds and hollows are walls to steer around; a leaf is nearly a flat sheet; a stem is a long corridor. Size sets how many worms it holds and how long it feeds them (a cherry is spent in minutes, a compost heap lasts), and the reverb is sized to the home. Each home also says how well it is documented: wild *C. elegans* is known from it, it is the same kind of rot, or it is reported for tropical relatives. Sizes are not to scale.
+
+The life cycle on every home:
+
+1. A few dauers land. Bacteria bloom as the home rots.
 2. The dauers find food and wake, grow, and self-fertilise. The population booms.
-3. The fruit's reserve runs down and the blooms are grazed away. Crowded, hungry larvae seal themselves into dauers (a non-feeding, stress-proof stage). Starving adults age fast.
+3. The reserve runs down and the blooms are grazed away. Crowded, hungry larvae seal themselves into dauers (a non-feeding, stress-proof stage). Starving adults age fast.
 4. Dauers climb to the skin, stand on their tails and wave (nictation), waiting for a ride.
-5. An isopod walks across the skin; any nictating dauer it brushes climbs aboard. Its fourteen legs bring a beat.
-6. It carries them to a fresh fruit, and the key moves up a fifth.
+5. An isopod walks over the skin toward them; any nictating dauer it brushes climbs aboard. Its fourteen legs bring a beat.
+6. It carries them to the next home, and the key moves up a fifth.
 
-In 3D each worm undulates in its own bending plane and can roll that plane during a turn, as worms do in 3D gels (Bilbao et al., 2018). Drag to turn the fruit, tap a worm to follow it, tap empty space to drop a bloom. Dauers are silent; they rejoin the ensemble when they wake.
+In 3D each worm undulates in its own bending plane and can roll that plane during a turn, as worms do in 3D gels (Bilbao et al., 2018). Drag to turn the home, tap a worm to follow it, tap empty space to drop a bloom. Dauers are silent; they rejoin the ensemble when they wake. In the Workshop you can pick any home, choose whether each ride ends on a new kind of home or the same kind, call an isopod, or move on at once.
 
-Ecology sources: Frézal & Félix, *C. elegans outside the Petri dish*, eLife 2015; Schulenburg & Félix, *The natural biotic environment of Caenorhabditis elegans*, Genetics 2017.
+Adding a home is one entry in `js/habitats.js`: a shape built from ellipsoids and tubes, optional solids, and a few numbers.
+
+Ecology sources: Frézal & Félix, *C. elegans outside the Petri dish*, eLife 2015; Félix & Duveau, BMC Biology 2012; Schulenburg & Félix, *The natural biotic environment of Caenorhabditis elegans*, Genetics 2017; Petersen et al., BMC Ecology 2014.
 
 The 3D world uses [three.js](https://threejs.org) (MIT), bundled in `js/vendor/`.
 
@@ -104,8 +119,9 @@ python3 -m http.server 8000
 ```
 
 - `js/sim.js` the dish ecosystem and the worm (no DOM; runs in Node)
-- `js/sim3d.js` the rotting fruit: 3D worms and the life cycle (runs in Node)
-- `js/render3d.js` the fruit in 3D
+- `js/habitats.js` the catalogue of wild homes and their shapes (runs in Node)
+- `js/sim3d.js` the wild: 3D worms and the life cycle on any home (runs in Node)
+- `js/render3d.js` the wild in 3D
 - `js/audio.js` the instruments and the mapping
 - `js/render.js` the picture
 - `js/main.js` the guided start, workshop and glue

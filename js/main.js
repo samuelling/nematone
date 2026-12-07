@@ -12,7 +12,7 @@ const noteName = (m) => NOTE[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 const STORE = 'nematone.v1';
 const cfg = {
   worms: 6, preds: 1, mood: 'tide', speed: 1, clock: 5, quant: true, bpm: 96,
-  maxWorms: 10, autoFeed: true, autoReseed: true, master: 0.8, levels: {},
+  maxWorms: 12, autoFeed: true, autoReseed: true, master: 0.8, levels: {},
 };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* fresh start */ }
 if (!MOODS[cfg.mood]) cfg.mood = 'tide';
@@ -64,7 +64,7 @@ function narrate(e) {
       else if (e.kind === 'freed') say('It tears free.');
       else if (e.kind === 'consumed') say('The fungus keeps it.');
       break;
-    case 'eggPhase': if (e.on) say('Egg-laying wakes: listen for the kalimba.'); break;
+    case 'eggPhase': if (e.on) say('Egg-laying wakes: listen for the plucked string.'); break;
     case 'patch': say(`A new lawn, in ${lawnName(e.patch.key)}.`); break;
     case 'patchGone': say('A lawn is grazed bare.'); break;
     case 'death': if (e.cause === 'age') say('An old worm goes quiet.'); break;
@@ -231,6 +231,14 @@ $('#next').addEventListener('click', async () => {
   try { await audio.start(); } catch (err) { say('Sound could not start in this browser.'); }
   keepAwake();
   audio.midi = midi;
+  // leave room to breed: eggs only hatch while the plate is under its cap
+  if (cfg.maxWorms < cfg.worms + 4) {
+    cfg.maxWorms = Math.min(16, cfg.worms + 4);
+    sim.cfg.maxWorms = cfg.maxWorms;
+    $('#maxWorms').value = cfg.maxWorms;
+    $('#maxWorms-out').textContent = cfg.maxWorms;
+    save();
+  }
   seed();
   running = true;
   $('#intro').classList.add('gone');

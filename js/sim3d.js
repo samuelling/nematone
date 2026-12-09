@@ -512,6 +512,7 @@ export class Sim3 {
     if (this.hab.hunters === false) return null;   // a home the hunters are not known from
     const sp = this.hab.skinPoint(), e = this.hab.gradOuter(sp);
     const w = new Worm3(this, { kind: 'pristionchus', pos: this.hab.pullIn(sub(sp, mul(e, 60)), 20), dir: norm(add(mul(e, -1), mul(randUnit(), 0.3))) });
+    w.eu = Math.random() < this.euShare;
     this.preds.push(w);
     this.events.push({ type: 'arrive', w });
     return w;
@@ -524,7 +525,7 @@ export class Sim3 {
   }
 
   layEgg(w) {
-    const p = w.mid;
+    const q = this.eggSpot(w, w.mid), p = q === w.mid ? q : this.hab.pullIn(q, 6);
     const fertile = this.liveCount() + this.eggs.filter((e) => e.fertile).length < this.cap;
     const egg = {
       id: this.nextId++, x: p.x + rnd(-4, 4), y: p.y + rnd(-4, 4), z: p.z + rnd(-4, 4), t: 0,
@@ -745,7 +746,7 @@ export class Sim3 {
         for (let j = 0; j < NPTS; j += 2) {
           if (len(sub(w.pts[j], h)) < lim) {
             p.biteCool = 3;
-            if (!w.pred && Math.random() < this.biteProb(p, w)) this.bite(p, w);
+            if (!w.pred) this.contact(p, w);
             break outer;
           }
         }
@@ -791,5 +792,6 @@ export class Sim3 {
 }
 Sim3.prototype.traitStats = Sim.prototype.traitStats;
 // hunters hold blooms here exactly as they hold lawns in the dish (dauers are bitten but, sealed in their cuticle, not eaten)
-for (const k of ['tendTurf', 'biteProb', 'bite']) Sim3.prototype[k] = Sim.prototype[k];
+for (const k of ['tendTurf', 'biteProb', 'contact', 'bite', 'depthIn', 'eggSpot']) Sim3.prototype[k] = Sim.prototype[k];
+for (const k of ['contactScale', 'euShare']) Object.defineProperty(Sim3.prototype, k, Object.getOwnPropertyDescriptor(Sim.prototype, k));
 Object.defineProperty(Sim3.prototype, 'foodScale', { get() { return 2.2 * (this.cfg.food ?? 1); } });   // blooms last long enough to raise a brood on, now that eggs are made from food

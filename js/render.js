@@ -431,7 +431,8 @@ export class Renderer {
     }
     const fade = w.dead ? clamp(1 - w.deadT / 3, 0, 1) : 1;
     const born = clamp(w.age / 1.5, 0, 1);
-    const alpha = fade * born;
+    // a dauer is sealed, thin and still: drawn faint
+    const alpha = fade * born * (w.dauer ? 0.45 : 1);
     if (alpha <= 0) return;
     const hRGB = w.pred ? E_RGB : C_RGB;
 

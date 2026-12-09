@@ -16,6 +16,7 @@ const gauss = () => {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * Math.random());
 };
 const chance = (rate, dt) => Math.random() < 1 - Math.exp(-rate * dt);
+const CONTACT_BASE = 1;   // see Sim.contactScale
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const angDiff = (a, b) => {
   let d = (a - b) % TAU;
@@ -107,9 +108,14 @@ export class Worm {
     this.Lmax = (this.pred ? 138 : 108) * this.T.size;
     this.age = 0;
     this.E = o.E ?? 0.6;                // energy reserve, 0..1
-    this.shunPatch = null;              // a lawn it was bitten on and is staying off
+    this.shunPatch = null;              // a lawn it was just bitten off, and how long before it goes back
     this.shunT = 0;
-    this.shunN = 0;
+    this.fear = 0;                      // what it has learned from bites (fades over about a day)
+    this.dauer = !!o.dauer;
+    this.recoverT = 0;
+    this.recoverNeed = o.recoverNeed ?? rnd(25, 60);
+    this.stateAge = 0;
+    this.eu = true;                     // hunters: the predatory wide mouth (set on arrival)
     this.turf = null;                   // hunters: the lawn it holds
     this.patrolDir = Math.random() < 0.5 ? 1 : -1;
     this.ind = {
@@ -276,16 +282,16 @@ export class Worm {
     }
   }
 
-  // A bite that does not kill. Most bites drive the worm off the lawn, and each one teaches it to
-  // stay off that lawn for longer. How long the lesson lasts is the inherited part (caution).
-  bitten(lawn, expel = true) {
+  // A bite that does not kill (Quach & Chalasani 2022; Quach et al. 2025). The worm escapes; about two
+  // bites in three drive it off the lawn, and it goes back a few minutes later. Every bite also adds
+  // to what it has learned, which builds over hours of bites and fades over about a day. Caution, the
+  // inherited part, is how much each bite teaches.
+  bitten(lawn, n = 1) {
     this.act[N.ASH] = 1;
-    this.bites++;
-    if (lawn) {
-      this.shunN = (this.shunPatch === lawn ? this.shunN : 0) + 1;
-      this.shunPatch = lawn;
-      this.shunT = Math.min(600, 45 * this.T.caution * this.shunN) * (5 / this.sim.cfg.clock);
-    }
+    this.bites += n;
+    this.fear += n * this.T.caution;
+    const expel = Math.random() < 1 - Math.pow(0.35, n);
+    if (lawn && expel) { this.shunPatch = lawn; this.shunT = rnd(40, 110); }
     if (this.state === 'X') return;
     if (!expel) { this.reverse(false); return; }
     this.fleeT = lawn ? 12 : 35;
@@ -293,9 +299,44 @@ export class Worm {
     this.reverse(true);
   }
 
-  // what this worm smells: every lawn except one it has learned to stay off
+  // How much it has learned, 0..1. About six hours of bites bring a worm close to 1 (Pribadi et al. 2023).
+  get wary() { return this.fear > 1 ? Math.min(1, (this.fear - 1) / 4) : 0; }
+
+  // what this worm smells: every lawn except one it has just been driven off
   smell(x, y, z) { return this.sim.odor(x, y, z, this.shunT > 0 ? this.shunPatch : undefined); }
   get shunning() { return this.shunT > 0; }
+
+  // ---- dauer: the sealed, non-feeding, non-ageing larva ----------------------
+  becomeDauer() {
+    this.dauer = true;
+    this.recoverT = 0;
+    this.recoverNeed = rnd(25, 60);
+    this.stateAge = 0;
+    this.dwell = false;
+    this.emit('dauer');
+  }
+
+  recover() {
+    this.dauer = false;
+    this.ageRate = undefined;
+    this.emit('recover');
+  }
+
+  // A dauer mostly lies still. It wakes when it finds good food and the crowd has thinned: it weighs the
+  // two, as on entry (Zhang et al. 2024).
+  dauerDecide(dt) {
+    const sim = this.sim;
+    this.stateAge += dt;
+    if (this.onFood && this.patch && this.patch.amount > 0.3 && sim.crowd() < 0.6 + 1.2 * this.patch.amount) {
+      this.recoverT += (dt * sim.cfg.clock) / 5;
+      if (this.recoverT > this.recoverNeed) { this.recover(); return; }
+    }
+    switch (this.state) {
+      case 'F': if (chance(1 / 9, dt)) this.enter('P', rnd(3, 12)); break;
+      case 'P': case 'T': if (this.stateT > this.stateDur) this.enter('F'); break;
+      case 'R': if (this.stateT > this.stateDur) { if (this.inward || Math.random() < 0.5) this.turn(); else this.enter('F'); } break;
+    }
+  }
 
   die(cause) {
     if (this.dead) return;
@@ -311,9 +352,11 @@ export class Worm {
     const sim = this.sim;
     if (this.dead) { this.deadT += dt; return; }
     const clock = sim.cfg.clock;
-    // a larva with nothing to eat stops developing and all but stops ageing (as in L1 arrest)
-    this.age += dt * (this.ageRate ?? 1) * (!this.pred && this.size < 1 && this.E <= 0 ? 0.15 : 1);
-    if (this.shunT > 0) { this.shunT -= dt; if (this.shunT <= 0 || this.shunPatch.amount < 0.1) { this.shunT = 0; this.shunPatch = null; this.shunN = 0; } }
+    // A dauer barely ages: it can wait months for food. A larva hatched without food stops developing
+    // (L1 arrest) but ages at about the usual rate: arrested L1s live about as long as adults do.
+    this.age += dt * (this.ageRate ?? (this.dauer ? 0.15 : 1));
+    if (this.shunT > 0) { this.shunT -= dt; if (this.shunT <= 0 || this.shunPatch.amount < 0.1) { this.shunT = 0; this.shunPatch = null; } }
+    if (this.fear > 0) this.fear *= Math.exp((-dt * clock) / 600);   // learned fear fades over about a day
     this.stateT += dt;
     this.fleeT = Math.max(0, this.fleeT - dt);
     this.boostT = Math.max(0, this.boostT - dt);
@@ -354,7 +397,9 @@ export class Worm {
         }
       }
       this.offFoodT = 0;
-      patch.amount -= ((sim.eatRate ?? 0.001) * this.size * this.T.size * this.T.size * dt * (this.pred ? 0.5 : 1)) / sim.foodScale;
+      if (!this.dauer) patch.amount -= ((sim.eatRate ?? 0.001) * this.size * this.T.size * this.T.size * dt * (this.pred ? 0.5 : 1)) / sim.foodScale;
+      // a worm that has learned what a lawn can hold goes in warily, and often backs out again
+      if (!wasOn && !this.pred && this.wary > 0.2 && this.state === 'F' && Math.random() < 0.6 * this.wary) this.reverse(false);
     } else {
       this.offFoodT += dt;
     }
@@ -375,8 +420,9 @@ export class Worm {
         // energy: what the pharynx takes in from this lawn, less what moving costs.
         // Speed is paid for by the square; dwelling and pausing are cheap.
         const lawn = this.onFood ? patch.amount / (patch.amount + 0.3) : 0;
-        const intake = (rate / 4.3) * lawn * 2.6;
-        const burn = 0.25 + 0.3 * this.T.speed * this.T.speed * (this.dwell ? 0.45 : 1) * (this.state === 'P' ? 0.3 : 1);
+        // (a wary worm feeds from the rim, head in and body out, and takes in less)
+        const intake = (rate / 4.3) * lawn * 2.6 * (this.onFood ? 1 - 0.35 * this.wary : 1);
+        const burn = 0.25 * this.T.size + 0.3 * this.T.speed * this.T.speed * (this.dwell ? 0.45 : 1) * (this.state === 'P' ? 0.3 : 1);
         // (in plate seconds, not life-clock time: a worm crawls no faster when its life is sped up)
         // Hunger does not kill here: it stops growth and egg-making, which is how scarcity selects.
         this.E = clamp(this.E + ((intake - burn) * dt) / 110, 0, 1);
@@ -393,6 +439,7 @@ export class Worm {
   }
 
   decide(dt) {
+    if (this.dauer) return this.dauerDecide(dt);
     // roaming vs dwelling: serotonin (NSM) holds the worm on food, PDF sends it off
     if (this.onFood && this.fleeT <= 0) {
       // the roaming trait tilts this switch; everyone gives up sooner on a thinning lawn
@@ -410,8 +457,11 @@ export class Worm {
         // area-restricted search: lots of turning just after leaving food
         // (a roamer gives up the local search sooner and runs straighter; a dweller keeps circling)
         const search = this.onFood ? 1 : (1 + (2.5 / this.T.roam) * Math.exp((-this.offFoodT * this.T.roam) / 45)) / Math.sqrt(this.T.roam);
+        // (it does not avoid hunters it has not been bitten by: avoidance is learned)
         const rate = this.ind.rev * (1 / 22) * search * Math.exp(-0.9 * dCn) *
-          (this.dwell ? 1.5 : 1) * (1 + 2.5 * this.threat);
+          (this.dwell ? 1.5 : 1) * (1 + 2.5 * this.threat * this.wary);
+        // a wary worm keeps to the rim of a lawn
+        if (this.onFood && this.wary > 0.3 && this.sim.depthIn(this.patch, this.head) > 0.25 * this.patch.r && chance(2 * this.wary, dt)) { this.reverse(false); break; }
         // nosing into a lawn it has learned to avoid: back out again
         if (this.onShunned && chance(1.2, dt)) this.reverse(true);
         else if (chance(rate, dt)) this.reverse(false);
@@ -581,13 +631,13 @@ export class Worm {
   // Inside the active phase the vulval muscles twitch, and some twitches
   // release an egg. Eggs waiting in the uterus make the active phase likelier.
   eggLaying(dt, clock) {
-    // eggs are made from food: none on an empty gut, and a big worm's big eggs come slower
-    this.eggAcc += ((dt * clock) / 150) * this.fed / Math.pow(this.T.size, 0.8);
+    // eggs are made from food: none on an empty gut; a bigger body makes them faster
+    this.eggAcc += ((dt * clock) / 150) * this.fed * this.T.size;
     if (this.eggAcc >= 1 && this.eggs < 12) { this.eggAcc = 0; this.eggs++; this.E = Math.max(0, this.E - Math.min(0.06, 0.15 / clock)); }
     if (!this.eggActive) {
       const stretch = clamp(this.eggs / 6, 0, 1.6);
       // (a worm kept off a lawn by bites lays its eggs out in the open)
-      const rate = ((this.onFood || this.shunT > 0 ? 1 : 0.15) * stretch * clock) / 1200;
+      const rate = ((this.onFood || this.shunT > 0 || this.wary > 0.3 ? 1 : 0.15) * stretch * clock) / 1200;
       if (this.eggs > 0 && this.state !== 'X' && chance(rate, dt)) {
         this.eggActive = true;
         this.eggT = (rnd(70, 150)) / clock;
@@ -640,6 +690,36 @@ export class Sim {
 
   // how far a lawn goes: the Food setting (scarce 0.45, plenty 1, rich 2) on top of a base
   // chosen so that "plenty" keeps a full plate fed with only the odd lean spell
+  // Crowding as the worms sense it, through the pheromone every stage gives off (dauers less).
+  // 1 is a full plate for its size.
+  crowd() {
+    let n = 0;
+    for (const w of this.worms) if (!w.dead) n += w.dauer ? 0.5 : 1;
+    return n / (0.55 * this.cfg.maxWorms);
+  }
+  dauerCount() { let n = 0; for (const w of this.worms) if (!w.dead && w.dauer) n++; return n; }
+
+  // how far inside a lawn a point is
+  depthIn(lawn, h) { return lawn.r - Math.hypot(h.x - lawn.x, h.y - lawn.y, (h.z ?? 0) - (lawn.z ?? 0)); }
+
+  // Where an egg goes. Usually under the mother; just off the lawn with a probability that rises from
+  // about 0.2 to about 0.7 with what she has learned of bites (Pribadi et al. 2023).
+  eggSpot(w, p) {
+    const lawn = this.patchAt(p.x, p.y, p.z);
+    if (!lawn || Math.random() >= 0.2 + 0.5 * w.wary) return p;
+    const dx = p.x - lawn.x, dy = p.y - lawn.y, dz = (p.z ?? 0) - (lawn.z ?? 0), d = Math.hypot(dx, dy, dz) || 1, r = lawn.r + rnd(6, 22);
+    return { x: lawn.x + (dx / d) * r, y: lawn.y + (dy / d) * r, z: (lawn.z ?? 0) + (dz / d) * r };
+  }
+
+  // Lives here run far faster than crawling does, so one contact on screen stands for several real ones;
+  // without this, hunters would matter less the faster the life clock runs. The base is calibrated so
+  // that hunters on a lawn cut the brood that reaches adulthood to about half (Quach & Chalasani 2022).
+  get contactScale() { return CONTACT_BASE * (this.cfg.clock / 5); }
+
+  // The share of hunters that develop the predatory wide mouth: 70 to 90 percent on lab plates, more
+  // when they grew up hungry (Bento et al. 2010; Werner et al. 2017).
+  get euShare() { return (this.cfg.food ?? 1) < 0.7 ? 0.92 : 0.8; }
+
   get foodScale() { return 1.6 * (this.cfg.food ?? 1); }
 
   // the population's traits right now: mean and spread of each, and how many generations in
@@ -750,6 +830,7 @@ export class Sim {
     const w = new Worm(this, {
       kind: 'pristionchus', x: Math.cos(a) * (R - 90), y: Math.sin(a) * (R - 90), heading: a + Math.PI + rnd(-0.6, 0.6),
     });
+    w.eu = Math.random() < this.euShare;
     this.preds.push(w);
     this.events.push({ type: 'arrive', w });
     return w;
@@ -797,7 +878,9 @@ export class Sim {
   }
 
   layEgg(w) {
-    const p = w.pts[NPTS >> 1];
+    const p = this.eggSpot(w, w.pts[NPTS >> 1]);
+    if (Math.hypot(p.x, p.y) > R - 20) { const k = (R - 20) / Math.hypot(p.x, p.y); p.x *= k; p.y *= k; }
+    // (the colony is held down by food and by dauers; this ceiling is only for the machine's sake)
     const fertile = this.liveCount() + this.eggs.filter((e) => e.fertile).length < this.cfg.maxWorms;
     const egg = {
       id: this.nextId++, x: p.x + rnd(-4, 4), y: p.y + rnd(-4, 4), t: 0, rot: rnd(TAU),
@@ -817,35 +900,49 @@ export class Sim {
       if (here && here !== p.turf) { p.turf = here; this.events.push({ type: 'turf', p }); }
       else if (p.turf && !this.patches.includes(p.turf)) p.turf = null;
       let adult = 0;
-      if (p.turf) for (const w of this.worms) if (!w.dead && w.size >= 0.85 && !w.dauer && this.patchAt(w.head.x, w.head.y, w.head.z) === p.turf) { adult = 1; break; }
+      if (p.turf && p.eu) for (const w of this.worms) if (!w.dead && w.size >= 0.85 && !w.dauer && this.patchAt(w.head.x, w.head.y, w.head.z) === p.turf) { adult = 1; break; }
       p.hunt += (adult - p.hunt) * Math.min(1, dt / (adult ? 0.8 : 2.5));
       if (chance(1 / 45, dt)) p.patrolDir = -p.patrolDir;
     }
   }
 
-  // The chance that a contact becomes a bite. Adults are bitten to defend food: hardly at all where
-  // there is none, most where it is scarce, less as it gets plentiful. Larvae are bitten as prey:
-  // most where there is no food, less as it gets plentiful.
-  biteProb(p, w) {
-    const lawn = this.patchAt(p.head.x, p.head.y, p.head.z), A = lawn ? lawn.amount : 0;
-    if (w.L >= 64) return lawn ? clamp(0.95 - 0.7 * A, 0.25, 0.8) : 0.12;
+  // The chance that one contact becomes a bite. Adults are bitten to defend food: hardly at all where
+  // there is none, most where it is thin, less as it gets plentiful. Larvae are bitten as prey: most
+  // where there is no food, less as it gets plentiful (Quach & Chalasani 2022). The shapes are theirs;
+  // the paper gives the values only in a figure, so the numbers are mine.
+  biteProb(p, w, lawn) {
+    const A = lawn ? lawn.amount : 0;
+    if (w.adult) return lawn ? clamp(0.95 - 0.7 * A, 0.25, 0.8) : 0.12;
     return lawn ? 0.85 - 0.45 * A : 0.9;
   }
 
-  bite(p, w) {
+  contact(p, w) {
+    if (!p.eu) return;   // a narrow-mouthed hunter does not attack (Wilecki et al. 2015)
+    const lawn = this.patchAt(p.head.x, p.head.y, p.head.z);
+    // (a worm feeding from the rim keeps most of its body out of reach)
+    const pb = this.biteProb(p, w, lawn) * (w.adult ? 1 - 0.5 * w.wary : 1);
+    const k = this.contactScale, any = 1 - Math.pow(1 - pb, k);
+    if (Math.random() >= any) return;
+    const n = Math.max(1, Math.round((k * pb) / any));
+    // the chance that the k contacts kill, given that at least one bite landed
+    const per = w.dauer ? 0 : w.adult ? 0.02 : 0.45, die = 1 - Math.pow(1 - pb * per, k);
+    this.bite(p, w, lawn, n, Math.random() < die / any);
+  }
+
+  // n bites land. A larva of any stage dies of about one bite in three to one in two (Wilecki et al.
+  // 2015; Quach & Chalasani 2022); an adult rarely; a dauer, sealed in its cuticle, not at all.
+  bite(p, w, lawn, n = 1, kill = Math.random() < 1 - Math.pow(1 - (w.dauer ? 0 : w.adult ? 0.02 : 0.45), n)) {
     p.biteCool = 5;
     p.act[N.ASH] = 0; // (predator has no need of it; keeps display honest)
-    const lawn = this.patchAt(p.head.x, p.head.y, p.head.z);
-    // small bodies die of one bite, big ones survive it: what matters is length, not age
-    const kill = !w.dauer && Math.random() < clamp(1.6 - w.L / 40, 0, 0.85);
-    this.stats.bites++;
+    this.stats.bites += n;
     this.events.push({ type: 'bite', p, w, kill });
     if (kill) {
       this.stats.eaten++;
       w.die('eaten');
-      if (!lawn || Math.random() < 0.81) p.enter('FEED', 6); else p.enter('P', 0.8);   // on a lawn it does not always bother to eat
+      // it eats most of what it kills on a lawn, about half off one
+      if (Math.random() < (lawn ? 0.81 : 0.49)) p.enter('FEED', 6); else p.enter('P', 0.8);
     } else {
-      w.bitten(lawn, Math.random() < 0.65);   // about two bites in three drive an adult off the lawn
+      w.bitten(lawn, n);
       p.enter('P', 0.8);
     }
   }
@@ -893,6 +990,18 @@ export class Sim {
       w.threat += (th - w.threat) * Math.min(1, dt / 0.5);
     }
     this.tendTurf(dt);
+
+    // The dauer decision (Golden & Riddle 1984). Through L1 and early L2 a larva that is eating weighs
+    // crowding against food; enough crowding for the food sends it into dauer. A larva with no food at
+    // all cannot make that change: it stops where it is (L1 arrest).
+    const crowd = this.crowd();
+    for (const w of this.worms) {
+      if (w.dead || w.dauer || w.size >= 0.5 || w.fed < 0.15) continue;
+      const food = w.onFood ? w.patch.amount : 0;
+      const drive = crowd / (crowd + 0.35 + 1.6 * food);
+      const t = clamp((drive - 0.36) / 0.22, 0, 1), ss = t * t * (3 - 2 * t);
+      if (chance((0.035 * ss * ss * clock) / 5, dt)) { w.becomeDauer(); this.stats.dauers = (this.stats.dauers || 0) + 1; }
+    }
 
     for (const w of this.worms) w.step(dt);
     for (const p of this.preds) p.step(dt);
@@ -983,7 +1092,7 @@ export class Sim {
           if (Math.abs(q.x - h.x) < lim && Math.hypot(q.x - h.x, q.y - h.y) < lim) {
             // contact is only a chance to bite; whether it does depends on the food it stands on
             p.biteCool = 3;
-            if (!w.pred && Math.random() < this.biteProb(p, w)) this.bite(p, w);
+            if (!w.pred) this.contact(p, w);
             break outer;
           }
         }

@@ -303,8 +303,8 @@ function narrate(e) {
     case 'patch': say(`A new lawn, in ${lawnName(e.patch.key)}.`); break;
     case 'patchGone': say('A lawn is grazed bare.'); break;
     case 'death': if (e.cause === 'age') say('An old worm goes quiet.'); break;
-    case 'arrive': if (e.w.pred) say('A hunter arrives.'); break;
-    case 'dauer': sayOnce('dauer', 'A hungry larva seals itself into a dauer.'); break;
+    case 'arrive': if (e.w.pred) say(e.w.eu ? 'A hunter arrives, wide-mouthed: it can kill larvae.' : 'A hunter arrives, narrow-mouthed: it will only graze.'); break;
+    case 'dauer': sayOnce('dauer', 'Crowded and short of food, a young larva seals itself into a dauer.'); break;
     case 'recover': sayOnce('recover', 'A dauer finds food and wakes.'); break;
     case 'nictate': sayOnce('nictate', 'A dauer climbs to the skin, stands on its tail and waves.'); break;
     case 'carrier': say('An isopod wanders across the skin.'); break;
@@ -365,7 +365,7 @@ function updateCounts() {
   if (fruit) parts.push(`${sim.hab.name.toLowerCase()} · home ${sim.fruitNo}`);
   const n = sim.liveCount();
   parts.push(`${n} worm${n === 1 ? '' : 's'}`);
-  if (fruit) { const d = sim.dauerCount(); if (d) parts.push(`${d} dauer${d === 1 ? '' : 's'}`); }
+  { const d = sim.dauerCount(); if (d) parts.push(`${d} dauer${d === 1 ? '' : 's'}`); }
   const eggs = sim.eggs.filter((e) => e.fertile).length;
   if (eggs) parts.push(`${eggs} egg${eggs === 1 ? '' : 's'}`);
   if (sim.preds.length) parts.push(`${sim.preds.length} hunter${sim.preds.length === 1 ? '' : 's'}`);
@@ -385,9 +385,14 @@ function setFocus(w) {
 function updateFocusPanel() {
   const w = focus;
   drawFocus($('#focus-cv'), w, noteName(audio.padMidi(w)), focusState);
-  const mode = w.state === 'N' ? 'nictating' : w.dauer ? 'waiting' : w.fleeT > 0 ? 'fleeing' : w.dwell ? 'dwelling' : 'roaming';
-  const stage = w.dauer ? 'dauer' : w.adult ? `${w.eggs} egg${w.eggs === 1 ? '' : 's'} aboard` : 'larva';
-  $('#focus-text').innerHTML = `${SEAT[w.voiceIdx]} of ${lawnName(w.key)}<br>${mode} · ${stage}` + (w.pred ? '' : `<br>gen ${w.gen} · ${traitWords(w)}`);
+  if (w.pred) {
+    $('#focus-text').innerHTML = `Pristionchus · ${w.eu ? 'wide mouth: kills larvae' : 'narrow mouth: grazes only'}<br>${w.state === 'FEED' ? 'feeding on a kill' : w.turf ? (w.hunt > 0.25 ? 'patrolling its lawn' : 'holding a lawn') : 'looking for a lawn'}`;
+    return;
+  }
+  const mode = w.state === 'N' ? 'nictating' : w.dauer ? 'waiting' : w.fleeT > 0 ? 'fleeing' : w.wary > 0.3 && w.onFood ? 'feeding from the rim' : w.dwell ? 'dwelling' : 'roaming';
+  const stage = w.dauer ? 'dauer' : w.adult ? `${w.eggs} egg${w.eggs === 1 ? '' : 's'} aboard` : w.fed < 0.05 && !w.onFood ? 'larva, arrested' : 'larva';
+  const learned = w.wary > 0.3 ? ' · has learned the bites' : w.bites ? ` · bitten ${w.bites}×` : '';
+  $('#focus-text').innerHTML = `${SEAT[w.voiceIdx]} of ${lawnName(w.key)}<br>${mode} · ${stage}${learned}<br>gen ${w.gen} · ${traitWords(w)}`;
 }
 $('#focus-close').addEventListener('click', () => setFocus(null));
 

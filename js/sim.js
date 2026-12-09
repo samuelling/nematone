@@ -17,6 +17,7 @@ const gauss = () => {
 };
 const chance = (rate, dt) => Math.random() < 1 - Math.exp(-rate * dt);
 const CONTACT_BASE = 1;   // see Sim.contactScale
+const HUNTER_CEILING = 8;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const angDiff = (a, b) => {
   let d = (a - b) % TAU;
@@ -115,7 +116,7 @@ export class Worm {
     this.recoverT = 0;
     this.recoverNeed = o.recoverNeed ?? rnd(25, 60);
     this.stateAge = 0;
-    this.eu = true;                     // hunters: the predatory wide mouth (set on arrival)
+    this.eu = o.eu ?? this.size >= 1;   // hunters: the predatory wide mouth; a juvenile's is not formed yet
     this.turf = null;                   // hunters: the lawn it holds
     this.patrolDir = Math.random() < 0.5 ? 1 : -1;
     this.ind = {
@@ -123,7 +124,8 @@ export class Worm {
       rev: Math.exp(gauss() * 0.3),
       amp: rnd(0.9, 1.08),
       ventral: Math.random() < 0.5 ? 1 : -1,
-      life: rnd(6000, 8600),
+      // (P. pacificus lives about 22 days, longer than C. elegans: Gilarte et al. 2015)
+      life: this.pred ? rnd(7800, 11200) : rnd(6000, 8600),
     };
     this.hue = this.pred ? rnd(8, 26) : WORM_HUES[this.id % WORM_HUES.length];
     this.voiceIdx = o.voiceIdx ?? 0;
@@ -366,15 +368,18 @@ export class Worm {
     this.senseCool.AWC -= dt;
     this.senseCool.AWA -= dt;
 
-    // growth and ageing (elegans only)
-    if (!this.pred) {
-      if (this.size < 1 && !this.dauer) {
-        // a bigger body takes longer to build, and nothing grows on an empty gut
-        this.size = Math.min(1, this.size + ((dt * 0.72 * clock) / 1200) * this.fed / Math.pow(this.T.size, 0.7));
-        if (this.size >= 1) this.emit('adult');
+    // growth and ageing
+    if (this.size < 1 && !this.dauer) {
+      // a bigger body takes longer to build, and nothing grows on an empty gut
+      this.size = Math.min(1, this.size + ((dt * 0.72 * clock) / 1200) * this.fed / Math.pow(this.T.size, 0.7));
+      if (this.size >= 1) {
+        // a hunter's mouth is settled as it matures: usually the wide, predatory one, more often
+        // still if it grew up hungry (Bento et al. 2010; Werner et al. 2017)
+        if (this.pred) this.eu = Math.random() < Math.min(0.97, sim.euShare + 0.1 * (1 - this.fed) + 0.02 * sim.preds.filter((q) => q.adult && !q.dead).length);
+        this.emit('adult');
       }
-      if (this.age > this.ind.life / clock) { this.die('age'); return; }
     }
+    if (this.age > this.ind.life / clock) { this.die('age'); return; }
 
     // --- sensing ---
     const h = this.head;
@@ -411,8 +416,19 @@ export class Worm {
 
     // --- pharynx ---
     let rate;
-    if (this.pred) rate = this.state === 'FEED' ? 3.2 : 0.9 + 0.9 * this.hunt;
-    else {
+    if (this.pred) {
+      rate = this.state === 'FEED' ? 3.2 : 0.9 + 0.9 * this.hunt;
+      // hunters live mostly on bacteria: a lawn feeds them better than prey does (Quach & Chalasani 2022)
+      const lawn = this.onFood ? patch.amount / (patch.amount + 0.3) : 0;
+      const intake = lawn * 2.2 + (this.state === 'FEED' ? 0.8 : 0);
+      this.E = clamp(this.E + ((intake - 0.35) * dt) / 110, 0, 1);
+      // A hermaphrodite too, and a less fertile one: about 115 young in a life against C. elegans'
+      // 300 or so, first reproducing at about 65 hours (Gilarte et al. 2015)
+      if (this.adult) {
+        this.eggAcc += ((dt * clock) / 150) * 0.4 * this.fed;
+        if (this.eggAcc >= 1) { this.eggAcc = 0; sim.layHunterEgg(this); }
+      }
+    } else {
       rate = this.onFood ? (this.dwell ? 4.3 : 3.2) : 0.5;
       if (this.state === 'R' || this.state === 'X') rate *= 0.15;
       if (this.dauer || this.state === 'N') rate = 0;
@@ -892,6 +908,40 @@ export class Sim {
     this.events.push({ type: 'egg', w, egg });
   }
 
+  // A hunter's egg. Hunters are kept to a few, for the machine's sake.
+  layHunterEgg(p) {
+    const q = p.pts[NPTS >> 1];
+    const fertile = this.preds.length + this.eggs.filter((e) => e.pred && e.fertile).length < HUNTER_CEILING;
+    // (Pristionchus hatches one stage later than C. elegans, so its eggs take a little longer)
+    const egg = { id: this.nextId++, pred: true, x: q.x + rnd(-4, 4), y: q.y + rnd(-4, 4), z: q.z, t: 0, rot: rnd(TAU), fertile, hatch: rnd(450, 560), key: 0 };
+    this.eggs.push(egg);
+    this.events.push({ type: 'predEgg', w: p, egg });
+  }
+
+  // Young hunters crowded for the lawns there are turn dauer and leave, as Pristionchus does under
+  // crowding and hunger (it waits as a dauer on beetles in the wild). Adult crowding also pushes the
+  // young toward the wide, killing mouth (Werner et al. 2018).
+  tendHunterYoung(dt) {
+    const live = this.preds.filter((p) => !p.dead);
+    if (!live.length) return;
+    const crowd = live.length / (0.5 + 1.0 * this.patches.length);
+    for (const p of live) {
+      if (p.adult || p.size >= 0.6 || p.fed < 0.15) continue;
+      const food = p.onFood ? p.patch.amount : 0;
+      const drive = crowd / (crowd + 0.35 + 1.6 * food);
+      const t = Math.min(1, Math.max(0, (drive - 0.36) / 0.22)), ss = t * t * (3 - 2 * t);
+      if (chance((0.035 * ss * ss * this.cfg.clock) / 5, dt)) { p.dead = true; p.cause = 'left'; p.deadT = 0; this.events.push({ type: 'predLeave', w: p }); }
+    }
+  }
+
+  spawnHunter(e) {
+    const w = new Worm(this, { kind: 'pristionchus', x: e.x, y: e.y, size: 0.35, heading: rnd(TAU) });
+    w.E = 0.5;
+    this.preds.push(w);
+    this.events.push({ type: 'predHatch', w });
+    return w;
+  }
+
   // Hunters hold lawns. Each takes the lawn it is standing on and keeps it until it is grazed out.
   // An adult worm on that lawn rouses it to patrol the edge; larvae and other hunters do not.
   tendTurf(dt) {
@@ -990,6 +1040,7 @@ export class Sim {
       w.threat += (th - w.threat) * Math.min(1, dt / 0.5);
     }
     this.tendTurf(dt);
+    this.tendHunterYoung(dt);
 
     // The dauer decision (Golden & Riddle 1984). Through L1 and early L2 a larva that is eating weighs
     // crowding against food; enough crowding for the food sends it into dauer. A larva with no food at
@@ -1082,7 +1133,7 @@ export class Sim {
 
     // hunters bite on nose contact
     for (const p of this.preds) {
-      if (p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
+      if (p.dead || p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
       const h = p.head;
       outer: for (const w of all) {
         if (w.dead) continue;
@@ -1105,6 +1156,7 @@ export class Sim {
       e.t += dt;
       if (e.fertile && e.t > e.hatch / clock) {
         this.eggs.splice(i, 1);
+        if (e.pred) { this.spawnHunter(e); continue; }
         const w = this.addWorm({ x: e.x, y: e.y, size: 0.28, key: e.key, genes: e.genes, gen: e.gen, line: e.line });
         this.stats.born++;
         this.events.push({ type: 'hatch', w });
@@ -1119,6 +1171,7 @@ export class Sim {
         all.splice(i, 1);
       }
     }
+    for (let i = this.preds.length - 1; i >= 0; i--) if (this.preds[i].dead && this.preds[i].deadT > 3) this.preds.splice(i, 1);
 
     // an empty plate gets new arrivals
     if (this.cfg.autoReseed && this.liveCount() === 0 && !this.eggs.some((e) => e.fertile)) {

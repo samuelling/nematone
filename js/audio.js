@@ -923,18 +923,22 @@ export class AudioEngine {
     }
 
     const pseen = new Set();
+    let grown = 0;
+    for (const p of sim.preds) if (!p.dead && p.adult) grown++;
+    const crowdGain = 1 / Math.sqrt(Math.max(1, grown / 2));   // more hunters, each a little quieter
     for (const p of sim.preds) {
       pseen.add(p.id);
       let v = this.drones.get(p.id);
       if (!v) { v = this.makeDrone(); this.drones.set(p.id, v); }
-      const c = v.c, base = this.deg(0, 2), bend = p.state === 'R' ? -2 : 0;
+      // a young hunter drones an octave up, and softly
+      const young = !p.adult, c = v.c, base = this.deg(0, young ? 3 : 2), bend = p.state === 'R' ? -2 : 0;
       for (const s of v.specs) s.o.frequency.setTargetAtTime(mtof(base + s.semi + bend) + s.hz, now, 0.2);
       const feeding = p.state === 'FEED';
       v.sh += dt;
       if (v.sh > 0.9) { v.sh = 0; v.rand = Math.random() * 2 - 1; }
       v.filt.frequency.setTargetAtTime(Math.max(80, c.cut[0] + c.cut[1] * p.hunt + (feeding ? c.cut[2] : 0) + (c.sh || 0) * v.rand), now, 0.35);
       if (c.sat) v.drive.gain.setTargetAtTime(0.45 + 1.6 * p.hunt + (feeding ? 0.8 : 0), now, 0.3);
-      v.g.gain.setTargetAtTime(c.gain * this.trim('hunter:' + this.style.hunter) * (0.45 + 0.55 * p.hunt + (feeding ? 0.3 : 0)), now, 0.3);
+      v.g.gain.setTargetAtTime(p.dead ? 0 : c.gain * this.trim('hunter:' + this.style.hunter) * crowdGain * (young ? 0.35 : 1) * (0.45 + 0.55 * p.hunt + (feeding ? 0.3 : 0)), now, 0.3);
       v.pn.pan.setTargetAtTime(this.pan(p.head.x), now, 0.1);
     }
     for (const [id, v] of this.drones) {
@@ -1175,7 +1179,7 @@ export class AudioEngine {
         break;
       }
       case 'death': {
-        if (e.cause !== 'age') return;
+        if (e.cause !== 'age' || w.pred) return;
         const t = this.q(), d = w.key + 2 * w.voiceIdx;
         this.mel(s.mel, 'pad', this.deg(d + 1, 4), t, 0.08, pan, 2);
         this.mel(s.mel, 'pad', this.deg(d - 1, 4), t + this.grid * 3, 0.07, pan, 3.5);

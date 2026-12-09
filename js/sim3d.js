@@ -518,6 +518,14 @@ export class Sim3 {
     return w;
   }
 
+  spawnHunter(e) {
+    const w = new Worm3(this, { kind: 'pristionchus', pos: V(e.x, e.y, e.z), size: 0.35, dir: randUnit() });
+    w.E = 0.5;
+    this.preds.push(w);
+    this.events.push({ type: 'predHatch', w });
+    return w;
+  }
+
   removePredator() {
     const w = this.preds.pop();
     if (w) this.events.push({ type: 'gone', w });
@@ -678,6 +686,7 @@ export class Sim3 {
       w.threat += (th - w.threat) * Math.min(1, dt / 0.5);
     }
     this.tendTurf(dt);
+    this.tendHunterYoung(dt);
 
     // crowding and hunger: larvae become dauers; adults starve
     const live = this.liveCount();
@@ -738,7 +747,7 @@ export class Sim3 {
     }
 
     for (const p of this.preds) {
-      if (p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
+      if (p.dead || p.biteCool > 0 || (p.state !== 'F' && p.state !== 'T')) continue;
       const h = p.head;
       outer: for (const w of all) {
         if (w.dead || w.state === 'N') continue;
@@ -758,6 +767,7 @@ export class Sim3 {
       e.t += dt;
       if (e.fertile && e.t > e.hatch / clock) {
         this.eggs.splice(i, 1);
+        if (e.pred) { this.spawnHunter(e); continue; }
         const w = this.addWorm({ pos: V(e.x, e.y, e.z), size: 0.28, key: e.key, genes: e.genes, gen: e.gen, line: e.line });
         this.stats.born++;
         this.events.push({ type: 'hatch', w });
@@ -771,6 +781,7 @@ export class Sim3 {
         all.splice(i, 1);
       }
     }
+    for (let i = this.preds.length - 1; i >= 0; i--) if (this.preds[i].dead && this.preds[i].deadT > 3) this.preds.splice(i, 1);
 
     this.updateCarrier(dt);
 
@@ -792,6 +803,6 @@ export class Sim3 {
 }
 Sim3.prototype.traitStats = Sim.prototype.traitStats;
 // hunters hold blooms here exactly as they hold lawns in the dish (dauers are bitten but, sealed in their cuticle, not eaten)
-for (const k of ['tendTurf', 'biteProb', 'contact', 'bite', 'depthIn', 'eggSpot']) Sim3.prototype[k] = Sim.prototype[k];
+for (const k of ['tendTurf', 'biteProb', 'contact', 'bite', 'depthIn', 'eggSpot', 'layHunterEgg', 'tendHunterYoung']) Sim3.prototype[k] = Sim.prototype[k];
 for (const k of ['contactScale', 'euShare']) Object.defineProperty(Sim3.prototype, k, Object.getOwnPropertyDescriptor(Sim.prototype, k));
 Object.defineProperty(Sim3.prototype, 'foodScale', { get() { return 2.2 * (this.cfg.food ?? 1); } });   // blooms last long enough to raise a brood on, now that eggs are made from food

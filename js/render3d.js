@@ -532,7 +532,7 @@ export class Renderer3 {
     for (const e of sim.eggs) {
       const near = e.fertile ? clamp(e.t / (e.hatch / sim.cfg.clock), 0, 1) : 0;
       const a = e.fertile ? 0.5 + 0.4 * near * (0.6 + 0.4 * Math.sin(now * (2 + near * 8))) : 0.2 * clamp(1 - (e.t - 60) / 30, 0, 1);
-      this.eggsL.push(e, e.fertile ? PALE : [0.5, 0.6, 0.7], 8, a);
+      this.eggsL.push(e, e.pred ? [1, 0.55, 0.36] : e.fertile ? PALE : [0.5, 0.6, 0.7], 8, a);
     }
     this.eggsL.end();
 

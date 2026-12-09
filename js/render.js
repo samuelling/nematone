@@ -306,7 +306,7 @@ export class Renderer {
         ctx.drawImage(this.glow('#cfefff'), -9, -9, 18, 18);
       }
       ctx.globalAlpha = e.fertile ? 0.9 : 0.3 * clamp(1 - (e.t - 60) / 30, 0, 1);
-      ctx.fillStyle = e.fertile ? `rgba(${P_RGB},0.75)` : 'rgba(150,180,210,0.5)';
+      ctx.fillStyle = e.pred ? 'rgba(255,150,105,0.8)' : e.fertile ? `rgba(${P_RGB},0.75)` : 'rgba(150,180,210,0.5)';
       ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 2.3, 0, 0, TAU); ctx.fill();
       ctx.restore();
       ctx.globalAlpha = 1;

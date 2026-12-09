@@ -208,7 +208,7 @@ const hands = globalThis.InvisibleHands.create({
     ...LAYERS.map(levelParam),
     { id: 'echo', label: 'Echo', get: () => audio.echo, set: (v) => { audio.setEcho(v); if (knobs.echo) knobs.echo.value = v; } },
     { id: 'space', label: 'Space', get: () => audio.space, set: (v) => { audio.setSpace(v); if (knobs.space) knobs.space.value = v; } },
-    { id: 'hunters', label: 'Hunters (0 to 4)', get: () => (wantHunters ?? sim.preds.length) / 4, set: (v) => { wantHunters = Math.round(lin(clamp01(v), 0, 4)); } },
+    { id: 'hunters', label: 'Hunters (0 to 4)', get: () => Math.min(1, (wantHunters ?? sim.preds.length) / 4), set: (v) => { wantHunters = Math.round(lin(clamp01(v), 0, 4)); } },
     { id: 'zoom', label: 'Zoom', get: () => (inFruit() ? unexpo(view3.getZoom(), 2.2, 0.4) : unlin(view.userZoom || 1, 1, 3)),
       set: (v) => { if (inFruit()) view3.setZoom(expo(v, 2.2, 0.4)); else view.userZoom = lin(v, 1, 3); } },
     { id: 'spin', label: 'Spin (in the wild)', get: () => (view3 ? unlin(view3.spin, -4, 4) : unlin(0.35, -4, 4)), set: (v) => { if (view3) view3.spin = lin(v, -4, 4); } },
@@ -302,7 +302,10 @@ function narrate(e) {
     case 'eggPhase': if (e.on) say('Egg-laying wakes: listen for the high figure.'); break;
     case 'patch': say(`A new lawn, in ${lawnName(e.patch.key)}.`); break;
     case 'patchGone': say('A lawn is grazed bare.'); break;
-    case 'death': if (e.cause === 'age') say('An old worm goes quiet.'); break;
+    case 'death': if (e.cause === 'age') say(e.w.pred ? 'An old hunter dies.' : 'An old worm goes quiet.'); break;
+    case 'predLeave': sayOnce('predLeave', 'Crowded, a young hunter turns dauer and crawls away.'); break;
+    case 'predHatch': sayOnce('predHatch', 'A young hunter hatches: no killing mouth yet, it only grazes.'); break;
+    case 'adult': if (e.w.pred) say(e.w.eu ? 'A young hunter matures with the wide, killing mouth.' : 'A young hunter matures narrow-mouthed: a grazer.'); break;
     case 'arrive': if (e.w.pred) say(e.w.eu ? 'A hunter arrives, wide-mouthed: it can kill larvae.' : 'A hunter arrives, narrow-mouthed: it will only graze.'); break;
     case 'dauer': sayOnce('dauer', 'Crowded and short of food, a young larva seals itself into a dauer.'); break;
     case 'recover': sayOnce('recover', 'A dauer finds food and wakes.'); break;
@@ -368,7 +371,9 @@ function updateCounts() {
   { const d = sim.dauerCount(); if (d) parts.push(`${d} dauer${d === 1 ? '' : 's'}`); }
   const eggs = sim.eggs.filter((e) => e.fertile).length;
   if (eggs) parts.push(`${eggs} egg${eggs === 1 ? '' : 's'}`);
-  if (sim.preds.length) parts.push(`${sim.preds.length} hunter${sim.preds.length === 1 ? '' : 's'}`);
+  { const live = sim.preds.filter((p) => !p.dead), young = live.filter((p) => !p.adult).length, n = live.length - young;
+    if (n) parts.push(`${n} hunter${n === 1 ? '' : 's'}`);
+    if (young) parts.push(`${young} young hunter${young === 1 ? '' : 's'}`); }
   if (evo.now && evo.now.gen >= 1) parts.push(`generation ${Math.round(evo.now.gen)}`);
   if (sim.patches.length) parts.push((fruit ? 'blooms ' : 'lawns ') + sim.patches.map((p) => lawnName(p.key)).join(' '));
   $('#counts').textContent = parts.join(' · ');
@@ -386,7 +391,7 @@ function updateFocusPanel() {
   const w = focus;
   drawFocus($('#focus-cv'), w, noteName(audio.padMidi(w)), focusState);
   if (w.pred) {
-    $('#focus-text').innerHTML = `Pristionchus · ${w.eu ? 'wide mouth: kills larvae' : 'narrow mouth: grazes only'}<br>${w.state === 'FEED' ? 'feeding on a kill' : w.turf ? (w.hunt > 0.25 ? 'patrolling its lawn' : 'holding a lawn') : 'looking for a lawn'}`;
+    $('#focus-text').innerHTML = `Pristionchus · ${!w.adult ? 'young: mouth not yet formed' : w.eu ? 'wide mouth: kills larvae' : 'narrow mouth: grazes only'}<br>${w.state === 'FEED' ? 'feeding on a kill' : w.turf ? (w.hunt > 0.25 ? 'patrolling its lawn' : 'holding a lawn') : 'looking for a lawn'}`;
     return;
   }
   const mode = w.state === 'N' ? 'nictating' : w.dauer ? 'waiting' : w.fleeT > 0 ? 'fleeing' : w.wary > 0.3 && w.onFood ? 'feeding from the rim' : w.dwell ? 'dwelling' : 'roaming';
@@ -487,7 +492,7 @@ $('#dock').addEventListener('click', (e) => {
   else if (act === 'hunter') {
     wantHunters = null;
     if (noHunters()) say(NO_HUNTERS);
-    else if (sim.preds.length < 4) sim.addPredator(); else say('Four hunters is plenty.');
+    else if (sim.preds.length < 8) sim.addPredator(); else say('Eight hunters is plenty.');
   } else if (act === 'pause') togglePause();
   else if (act === 'workshop') $('#workshop').hidden = !$('#workshop').hidden;
 });
@@ -666,7 +671,7 @@ bind('maxWorms', 'maxWorms', (v) => { dishSim.cfg.maxWorms = v; if (fruitSim) fr
 bind('autoFeed', 'autoFeed', (v) => { dishSim.cfg.autoFeed = v; if (fruitSim) fruitSim.cfg.autoFeed = v; }, true);
 bind('autoReseed', 'autoReseed', (v) => { dishSim.cfg.autoReseed = v; if (fruitSim) fruitSim.cfg.autoReseed = v; }, true);
 
-$('#pred-plus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); if (noHunters()) say(NO_HUNTERS); else if (sim.preds.length < 4) sim.addPredator(); updateCounts(); });
+$('#pred-plus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); if (noHunters()) say(NO_HUNTERS); else if (sim.preds.length < 8) sim.addPredator(); updateCounts(); });
 $('#pred-minus').addEventListener('click', () => { wantHunters = null; hands.recenter('hunters'); sim.removePredator(); updateCounts(); });
 $('#new-plate').addEventListener('click', () => { seed(); say(inFruit() ? 'A fresh start.' : 'A fresh plate.'); });
 const moveOnNow = () => { if (inFruit() && !sim.transition) { sim.moveOn(); say('Everyone seals up and catches a ride.'); } };

@@ -18,9 +18,40 @@
 
 <header id="top">
   <div class="brand">Nematone</div>
+  <button type="button" id="what-btn" aria-haspopup="dialog">What?</button>
   <div id="counts"></div>
 </header>
 <div id="line" aria-live="polite"></div>
+
+<div id="what" hidden role="dialog" aria-modal="true" aria-labelledby="what-title">
+  <div class="what-card">
+    <button type="button" id="what-close" class="ghost" aria-label="Close">Close</button>
+    <h2 id="what-title">What is this?</h2>
+    <p class="lead">Music played by animals. Nematone simulates a colony of tiny roundworms and the worms that hunt them, and turns what they do into sound. Nothing is composed: every note is something an animal did.</p>
+
+    <h3>The animals</h3>
+    <p><i>Caenorhabditis elegans</i> is a worm about a millimetre long that lives on rotting fruit and plants and eats bacteria. It has 302 neurons, every one of them mapped, which makes it the best-understood nervous system of any animal. <i>Pristionchus pacificus</i> is a cousin that also eats bacteria, but some grow a wide, toothed mouth and bite: they guard a lawn of bacteria and kill young worms that wander in.</p>
+
+    <h3>What you are seeing</h3>
+    <p>Either a petri dish, with round lawns of bacteria, or one of 29 wild homes in 3D, from a rotting apple to a snail's shell. The pale bodies are <i>C. elegans</i>, the ember ones are hunters. The worms crawl, back up, turn, feed, lay eggs, grow up, get bitten, learn, and die of old age. The cyan glow inside each one is a few of its neurons firing.</p>
+
+    <h3>What you are hearing</h3>
+    <p>Each worm is a voice. Its crawling holds a note that bends when it backs up and moves along the chord when it turns; its body wave plays the bass; what it smells and touches plays percussion; its throat clocks a little looping sequence; egg-laying plays a bright figure. Hunters drone, and a bite hits. The lawn a worm last fed on sets its chord.</p>
+
+    <h3>What you can do</h3>
+    <ul>
+      <li>Tap a worm to follow it close up. Tap empty agar to drop food.</li>
+      <li>Add worms or hunters with the buttons at the bottom.</li>
+      <li>Open the Workshop for everything else: how it sounds, the key, the speed of life, the food, evolution, MIDI out, and remote control from other apps.</li>
+      <li>Then leave it. It runs, and changes, on its own.</li>
+    </ul>
+
+    <h3>How real is it?</h3>
+    <p>The behaviour is built from published research: how these worms move, sense, feed and lay eggs, their life cycle and dormant dauer stage, how the hunter bites and how its prey learns to avoid it, and how traits are passed on and selected. It runs far faster than life, the colony is small, and many numbers are estimates. The music is invented: the animals don't sing, we listen in a particular way.</p>
+    <p class="what-links"><button type="button" id="what-real" class="ghost">What is real here, in detail</button> <a class="ghost" href="https://github.com/samuelling/nematone#readme" target="_blank" rel="noopener">Sources</a></p>
+    <p class="by">Made by Sam Ling with Claude.</p>
+  </div>
+</div>
 
 <div id="focus" hidden>
   <canvas id="focus-cv"></canvas>
@@ -46,7 +77,7 @@
 
     <div class="step" data-step="0">
       <h1>Choose the world</h1>
-      <p>Where the worms live. The dish is the lab. The wild is everything they really live on, in 3D, with the whole life cycle.</p>
+      <p>Where the worms live. The dish is the lab. The wild is everything they really live on, in 3D, with the whole life cycle. <button type="button" class="what-inline" data-what>What is this?</button></p>
       <div class="opts" data-key="world">
         <button type="button" data-val="dish"><b>Petri dish</b><span>A flat agar plate with lawns, fungus and hunters.</span></button>
         <button type="button" data-val="fruit"><b>In the wild</b><span>Rotting fruit, stems, compost, mushrooms, snails. Each home booms and busts, then dauers ride an isopod to the next one and the key moves up a fifth.</span></button>
@@ -177,7 +208,7 @@
       <select id="midi-port" hidden></select>
     </details>
     <details>
-      <summary>What is real here</summary>
+      <summary id="real-sum">What is real here</summary>
       <p class="note"><b>From the animal:</b> the forward / reverse / turn loop, the half-second body wave, roaming and dwelling (serotonin and PDF), turning more when food odour falls and steering up the gradient, the nose-touch and bite escape through ASH, pumping rates, self-fertilising hermaphrodites, the two-phase egg-laying clock run by HSN, and <i>Pristionchus</i> biting adults off lawns and killing larvae. Ring-forming fungi really do snare worms, and touch helps them escape.</p>
       <p class="note"><b>In the wild:</b> wild <i>C. elegans</i> live in rotting fruit and thick stems, compost, decaying mushrooms and leaf litter, and travel on snails, slugs and isopods; each home says how well it is documented. Sizes are not to scale: a real apple is about eighty worm-lengths across. Populations boom on a fresh fruit and bust when the bacteria run out; crowded, hungry larvae become dauers, which climb to a surface, stand on their tails and wave (nictation) until an invertebrate carries them off. In 3D, worms also roll their bending plane during turns.</p>
       <p class="note"><b>Evolution:</b> from the animal: near-total self-fertilisation, so a colony is a few competing clones; crowded, hungry young larvae turning dauer, and dauers waking on good food; larvae starved from birth arresting; <i>Pristionchus</i> in two mouth forms, only the wide one killing (about four in five); hunters holding lawns, patrolling the edge for adults and biting on contact without chasing; larvae of every stage dying of about one bite in two, adults almost never; bitten adults leaving and coming back, then over hours of bites learning to feed from the rim, lay their eggs off the lawn and enter any lawn warily; <i>Pristionchus</i> sharing rotting fruit and stems, but not known from snails or slugs. hunters breeding too, fewer young and slower than the worms, juveniles grazing until their mouth forms, crowded young turning dauer and leaving, and never eating their own line. Assumed: that lines differ in just these four traits and by this much, the per-encounter bite rates, and how fast learning builds. Because lives here run far faster than crawling, one contact on screen stands for several real ones. A real worm lays about 300 eggs; this dish holds a few dozen worms, so most eggs are never allowed to hatch. In test colonies hunters favoured slow, small-bodied lines, scarce food favoured slow ones, dwellers beat roamers, and caution made no measurable difference.</p>

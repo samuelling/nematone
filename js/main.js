@@ -432,7 +432,25 @@ cv.addEventListener('pointerup', (e) => {
   if (Math.hypot(p.x, p.y) < R - 20) sim.addPatch(p.x, p.y, 70 + Math.random() * 30);
 });
 window.addEventListener('resize', () => { view.resize(); if (view3) view3.resize(); });
+// ---- "What?": what this is, in plain words ----
+const what = $('#what');
+let whatFrom = null;
+function openWhat() { whatFrom = document.activeElement; what.hidden = false; $('#what-close').focus(); }
+function closeWhat() { what.hidden = true; if (whatFrom && whatFrom.focus) whatFrom.focus(); }
+$('#what-btn').addEventListener('click', openWhat);
+document.querySelectorAll('[data-what]').forEach((b) => b.addEventListener('click', openWhat));
+$('#what-close').addEventListener('click', closeWhat);
+what.addEventListener('click', (e) => { if (e.target === what) closeWhat(); });
+$('#what-real').addEventListener('click', () => {
+  closeWhat();
+  $('#workshop').hidden = false;
+  const d = $('#real-sum').parentElement;
+  d.open = true;
+  d.scrollIntoView({ block: 'start' });
+});
+
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !what.hidden) { closeWhat(); return; }
   if (e.key === 'Escape') { setFocus(null); $('#workshop').hidden = true; }
   if (e.key === ' ' && running && e.target === document.body) { e.preventDefault(); togglePause(); }
 });

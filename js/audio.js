@@ -146,6 +146,7 @@ const BASIC = new Set(['sine', 'square', 'sawtooth', 'triangle']);
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const MAKEUP = 1.5;
+const DG_TRIM = 0.35;   // an instrument dongle's level next to the built-in voices
 
 export const LAYERS = [
   { id: 'pad', name: 'Chord voices', level: 0.8, rev: 0.42, del: 0.1 },
@@ -193,6 +194,9 @@ export class AudioEngine {
     this.echo = 0.5;     // 0..1 around each voicing's own echo (0.5 = as designed)
     this.space = 0.5;    // 0..1 around each voicing's own reverb level
     this.panScale = 1;
+    this.dg = {};        // layer id → an Invisible Dongle playing that layer's notes instead of its own synth
+    this.padHeld = new Map();   // held chord-voice notes on the pad dongle, counted (two worms can share a note)
+    this.onStart = null; // called once the graph exists (main.js plugs the effect chain in here)
   }
 
   get style() { return STYLES[this.styleId]; }
@@ -235,7 +239,8 @@ export class AudioEngine {
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 4;
     comp.attack.value = 0.006; comp.release.value = 0.2;
-    this.out.connect(this.drive).connect(this.shaper(SAT3, '2x')).connect(this.trimOut).connect(comp).connect(ctx.destination);
+    this.post = ctx.createGain();   // after the compressor: the effect chain goes between here and the speakers
+    this.out.connect(this.drive).connect(this.shaper(SAT3, '2x')).connect(this.trimOut).connect(comp).connect(this.post);
 
     this.revIn = ctx.createGain();
     this.revOut = ctx.createGain();
@@ -263,6 +268,9 @@ export class AudioEngine {
       const d = ctx.createGain(); d.gain.value = l.del; g.connect(d).connect(this.delay);
       this.bus[l.id] = g;
     }
+    // a dongle playing a layer goes in through its own trim, so the layer's level, echo and reverb apply to it
+    this.dgIn = {};
+    for (const l of LAYERS) { const g = ctx.createGain(); g.gain.value = DG_TRIM; g.connect(this.bus[l.id]); this.dgIn[l.id] = g; }
 
     const sr = ctx.sampleRate;
     const nb = ctx.createBuffer(1, sr, sr), nd = nb.getChannelData(0);
@@ -274,6 +282,43 @@ export class AudioEngine {
     this.crunch = cb;
 
     this.applyFx();
+    for (const id in this.dg) this.wireDongle(id);
+    if (this.onStart) this.onStart(this); else this.post.connect(ctx.destination);
+  }
+
+  // ---- Invisible Dongles: an instrument from another app plays a layer ---------------------
+  async setDongle(layer, d) {
+    const old = this.dg[layer];
+    if (old === (d || undefined)) return;
+    if (old) {
+      old.allNotesOff();
+      if (old.output && this.dgIn) { try { old.output.disconnect(this.dgIn[layer]); } catch (e) { /* not wired yet */ } }
+      old.sleep(true);                            // a dongle plays one layer at a time
+    }
+    if (layer === 'pad') { this.padHeld.clear(); for (const v of this.pads.values()) v.dm = null; }
+    if (d) this.dg[layer] = d; else delete this.dg[layer];
+    if (d) { d.sleep(false); await this.wireDongle(layer); }
+  }
+  async wireDongle(layer) {
+    const d = this.dg[layer];
+    if (!d || !this.ctx) return;
+    await d.attach(this.ctx);
+    if (this.dg[layer] !== d) return;             // changed while it was loading
+    d.output.connect(this.dgIn[layer]);
+  }
+  // play a note on a layer: through its dongle if it has one, else with its own sound (own())
+  play(layer, midi, vel, dur, t, own) {
+    const d = this.dg[layer];
+    if (!d) return own();
+    if (d.ready && !(layer === 'pad' && this.padHeld.has(Math.round(midi)))) d.note(midi, clamp(vel, 0.05, 1), dur, t);
+  }
+  padNote(m, on) {
+    const d = this.dg.pad;
+    if (!d || !d.ready) return;
+    const c = (this.padHeld.get(m) || 0) + (on ? 1 : -1);
+    if (on && c === 1) d.noteOn(m, 0.6);
+    if (!on && c === 0) d.noteOff(m);
+    if (c <= 0) this.padHeld.delete(m); else this.padHeld.set(m, c);
   }
 
   applyFx() {
@@ -825,6 +870,7 @@ export class AudioEngine {
     v.g.gain.setTargetAtTime(0, now, 0.15);
     v.oscs.forEach((o) => o.stop(now + 1.2));
     if (this.midi && v.midi >= 0) this.midi.off(1, v.midi);
+    if (v.dm != null) { this.padNote(v.dm, false); v.dm = null; }
   }
 
   makeDrone() {
@@ -896,6 +942,10 @@ export class AudioEngine {
         }
         v.midi = m;
       }
+      if (this.dg.pad) {                           // the pad dongle holds one note per worm instead
+        const want = w.dead || w.state === 'X' ? null : m;
+        if (v.dm !== want) { if (v.dm != null) this.padNote(v.dm, false); if (want != null) this.padNote(want, true); v.dm = want; }
+      }
       v.drift = clamp(v.drift * (1 - dt * 0.2) + (Math.random() - 0.5) * dt * 14, -8, 8);
       v.wob += dt * 5.5;
       v.o1.detune.setTargetAtTime((c.c1 || 0) + v.drift * (c.drift ?? 1) + w.threat * 38 * Math.sin(v.wob), now, 0.05);
@@ -910,7 +960,7 @@ export class AudioEngine {
       gain *= 1 - 0.55 * w.threat;
       gain *= 0.72 + 0.28 * wave;
       if (w.state === 'X') gain *= 0.15;
-      if (w.dead) gain = 0;
+      if (w.dead || this.dg.pad) gain = 0;
       v.g.gain.setTargetAtTime(gain, now, w.dead ? 0.5 : 0.06);
       v.lp.frequency.setTargetAtTime(c.cut[si] * (0.8 + 0.4 * wave), now, 0.12);
       v.p.pan.setTargetAtTime(this.pan(w.pts[NPTS >> 1].x), now, 0.1);
@@ -957,16 +1007,16 @@ export class AudioEngine {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const t = this.q(1), g = this.grid, s = this.style;
     const bassDeg = [0, this.fifth, 0, this.fifth, 1, this.fifth, 0, this.fifth];
-    bassDeg.forEach((d, i) => this.bassVoice(this.deg(d, 2), t + i * 2 * g, 0.17, (i % 2 ? 0.2 : -0.2), {}));
+    bassDeg.forEach((d, i) => { const m = this.deg(d, 2), ti = t + i * 2 * g; this.play('bass', m, 0.68, 0.25, ti, () => this.bassVoice(m, ti, 0.17, (i % 2 ? 0.2 : -0.2), {})); });
     this.percHit('hat', t + g, 1, 0.4);
     this.percHit('tick', t + 3 * g, 1, -0.4);
     this.percHit('shaker', t + 5 * g, 1, 0.3);
     this.percHit('knock', t + 7 * g, 1, -0.3);
     this.percHit('hat', t + 9 * g, 1, 0.4);
     this.percHit('tick', t + 11 * g, 1, -0.4);
-    [0, 2, 4, 2, 4, 7].forEach((d, i) => this.mel(s.twitch, 'egg', this.deg(d, 4), t + 4 * g + i * g, 0.2, -0.25));
-    this.mel(s.mel, 'pad', this.deg(4, 4), t + 2 * g, 0.12, 0.3, 1.2);
-    this.mel(s.egg, 'egg', this.deg(7, 5), t + 12 * g, 0.28, 0.25);
+    [0, 2, 4, 2, 4, 7].forEach((d, i) => { const m = this.deg(d, 4), ti = t + 4 * g + i * g; this.play('egg', m, 0.6, 0.3, ti, () => this.mel(s.twitch, 'egg', m, ti, 0.2, -0.25)); });
+    { const m = this.deg(4, 4), ti = t + 2 * g; this.play('pad', m, 0.5, 1, ti, () => this.mel(s.mel, 'pad', m, ti, 0.12, 0.3, 1.2)); }
+    { const m = this.deg(7, 5), ti = t + 12 * g; this.play('egg', m, 0.9, 1.5, ti, () => this.mel(s.egg, 'egg', m, ti, 0.28, 0.25)); }
     for (let i = 0; i < 8; i++) this.pumpVoice(this.deg([0, 2, 4, 1, 3, 4, 2, 5][i], 5), t + 8 * g + i * g * 0.5, 0.05, 0);
   }
 
@@ -988,7 +1038,7 @@ export class AudioEngine {
         else midi = this.deg(d, oct);
         const gain = (small ? 0.085 : 0.17) * (w.dwell ? 0.6 : 1) * (w.dauer ? 0.35 : 1) * norm * spot;
         const t = this.q();
-        this.bassVoice(midi, t, gain, pan, { small, rev: e.rev, dwell: w.dwell });
+        this.play('bass', midi, gain * 4, 0.25, t, () => this.bassVoice(midi, t, gain, pan, { small, rev: e.rev, dwell: w.dwell }));
         this.midiNote(2, midi, gain * 4, 0.25, t);
         this.mark(1, w.hue, small ? 0.5 : 1, e.side === 'D' ? 0 : 1);
         break;
@@ -1001,8 +1051,9 @@ export class AudioEngine {
         if (e.to === 'T') {
           const t = this.q(), up = w.turnSide > 0 ? 1 : -1;
           const d = w.key + 2 * w.voiceIdx;
-          this.mel(s.mel, 'pad', this.deg(d - up * 2, 5), t, 0.05 * spot, pan, 0.6);
-          this.mel(s.mel, 'pad', this.deg(d, 5), t + this.grid, 0.06 * spot, pan, 1);
+          const m1 = this.deg(d - up * 2, 5), m2 = this.deg(d, 5), t2 = t + this.grid;
+          this.play('pad', m1, 0.3 * spot, 0.3, t, () => this.mel(s.mel, 'pad', m1, t, 0.05 * spot, pan, 0.6));
+          this.play('pad', m2, 0.35 * spot, 0.5, t2, () => this.mel(s.mel, 'pad', m2, t2, 0.06 * spot, pan, 1));
         }
         break;
       }
@@ -1032,7 +1083,7 @@ export class AudioEngine {
         const pat = [0, 2, 4, 7, 4, 2, 5, 3];
         for (let j = 0; j < 3; j++) {
           const m = this.deg(w.key + pat[(e.step * 3 + j) % pat.length], 4), t = this.q(j);
-          this.mel(s.twitch, 'egg', m, t, 0.2 * spot, pan);
+          this.play('egg', m, 0.6 * spot, 0.3, t, () => this.mel(s.twitch, 'egg', m, t, 0.2 * spot, pan));
           this.midiNote(3, m, 0.6, 0.3, t);
         }
         this.mark(3, 44, 0.6, 0);
@@ -1040,28 +1091,31 @@ export class AudioEngine {
       }
       case 'egg': {
         const m = this.deg(w.key + [4, 7, 9, 11][Math.floor(Math.random() * 4)], 5), t = this.q();
-        this.mel(s.egg, 'egg', m, t, 0.28 * spot, pan);
+        this.play('egg', m, 0.9 * spot, 1.5, t, () => this.mel(s.egg, 'egg', m, t, 0.28 * spot, pan));
         this.midiNote(3, m, 0.9, 1.5, t);
         this.mark(3, 44, 1, 1);
         break;
       }
       case 'eggPhase': {
-        if (e.on) this.mel(s.twitch, 'egg', this.deg(w.key, 3), this.q(), 0.2 * spot, pan);
+        if (e.on) { const m = this.deg(w.key, 3), t = this.q(); this.play('egg', m, 0.5 * spot, 0.6, t, () => this.mel(s.twitch, 'egg', m, t, 0.2 * spot, pan)); }
         break;
       }
       case 'food': {
-        this.mel(s.mel, 'pad', this.deg(e.key, 5), this.q(), 0.06 * spot * norm, pan, 1.3);
+        { const m = this.deg(e.key, 5), t = this.q(); this.play('pad', m, 0.35 * spot * norm, 0.6, t, () => this.mel(s.mel, 'pad', m, t, 0.06 * spot * norm, pan, 1.3)); }
         break;
       }
       case 'patch': {
         const t = this.q(), p = this.pan(e.patch.x);
-        this.mel(s.mel, 'pad', this.deg(e.patch.key, 3), t, 0.12, p, 4);
-        this.mel(s.mel, 'pad', this.deg(e.patch.key + this.fifth, 3), t + this.grid * 2, 0.08, p, 4);
+        const a = this.deg(e.patch.key, 3), b = this.deg(e.patch.key + this.fifth, 3), tb = t + this.grid * 2;
+        this.play('pad', a, 0.5, 2, t, () => this.mel(s.mel, 'pad', a, t, 0.12, p, 4));
+        this.play('pad', b, 0.4, 2, tb, () => this.mel(s.mel, 'pad', b, tb, 0.08, p, 4));
         break;
       }
       case 'bite': {
         const t = this.ctx.currentTime + 0.015;
-        this.biteVoice(e.kill, t, pan, this.pan(e.p.head.x));
+        const base = this.deg(0, 3);
+        this.play('pred', base, 0.9, e.kill ? 1 : 0.4, t, () => this.biteVoice(e.kill, t, pan, this.pan(e.p.head.x)));
+        if (e.kill && this.dg.pred) this.play('pred', base - 12, 0.9, 1.4, t + 0.04, () => {});
         this.midiNote(10, 38, 0.9, 0.1, t);
         this.midiNote(4, this.deg(0, 3), 0.8, e.kill ? 1 : 0.4, t);
         if (e.kill) {

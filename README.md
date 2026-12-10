@@ -203,6 +203,12 @@ Triggers fire when the value rises past 0.5. Switching worlds, picking a home, n
 
 To try it: open `https://linglab.org/nematone/?room=<code>` and `https://linglab.org/invisiblehands/console/?room=<code>` with the same code. For a local relay, add `&relay=ws://localhost:8787`. The library is vendored unchanged at `js/vendor/invisible-hands.js`.
 
+## Invisible Dongles
+
+The Workshop's **Dongles** section lets instruments from other apps play the worms ([Invisible Dongles](https://linglab.org/invisibledongles/)). Chord voices, body-wave bass, egg-laying and the hunters' bites can each hand their notes to one of the sealed instrument dongles: the glass harp, Acoustic, Frisky or Orbitakt. These are the same notes MIDI out sends on channels 1 to 4. The chord voices hold one note per worm (counted, so two worms on the same note keep it held until both move on), so a sustaining instrument keeps a glass singing for each worm. A dongle plays into its part's own bus through a fixed trim (`DG_TRIM` in `js/audio.js`), so the part's level, echo and reverb still apply. Hunters still drone with their own sound; only the bites move. An effect chain (crest, pitch, robot voice, scratch, any order) sits after the master compressor.
+
+The dongles load from `/invisibledongles/` on the same site (`?dongles=<base>` points elsewhere), sealed only; only their manifests load at first, and each sound engine loads when it is first used. If the site can't be reached in five seconds the section hides and the plate sounds as before. Choices are saved with the rest of the settings; `?dg-pad=glass&dg-bass=frisky&fx=crest` sets them in a link. Every dongle knob is on Invisible Hands (`glass-…`, `frisky-…`, `crest-…` and so on).
+
 ## MIDI out
 
 Workshop → MIDI out. Channel 1 chord voices (held), 2 bass, 3 egg-laying, 4 hunters, 10 percussion (GM notes 37, 38, 42, 70, 76).

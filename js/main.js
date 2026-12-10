@@ -193,6 +193,37 @@ function tendHunters(dt) {
   if (sim.preds.length < wantHunters && !noHunters()) sim.addPredator();
   else if (sim.preds.length > wantHunters) { sim.preds.pop(); }
 }
+// ---- Invisible Dongles: instruments and effects from other apps ------------------------
+// https://linglab.org/invisibledongles/ . Sealed dongles only, loaded from that site (same origin on linglab.org;
+// ?dongles=<base> points elsewhere). Only their manifests load here; each sound engine loads when it is first used.
+// If the site can't be reached in a few seconds, Nematone runs as before.
+const DG_BASE = new URL(new URLSearchParams(location.search).get('dongles') || '/invisibledongles/', location.href).href;
+const DG_INSTRUMENTS = [['glass', null], ['acoustic', null], ['frisky', null], ['orbitakt', null]];
+const DG_EFFECTS = [['crest', 'Adult, narrow'], ['pitch', 'Deep'], ['vocoder', 'Low drone'], ['scratch', 'Hands off']];
+const DG_PARTS = [['pad', 'Chord voices'], ['bass', 'Body-wave bass'], ['egg', 'Egg-laying'], ['pred', 'Hunters\u2019 bites']];
+const addScript = (src) => new Promise((ok, no) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = no; document.head.append(el); });
+const DG = await Promise.race([
+  (async () => {
+    if (!globalThis.InvisibleDongles) await addScript(DG_BASE + 'invisible-dongles.js');
+    const all = await Promise.all([...DG_INSTRUMENTS, ...DG_EFFECTS].map(async ([id, pre]) => {
+      const d = await InvisibleDongles.load(null, `${DG_BASE}dongles/${id}/dongle.json`, { sealedOnly: true });
+      d.preset(pre || (d.presets[0] && d.presets[0].name));
+      d.sleep(true);
+      return d;
+    }));
+    return Object.fromEntries(all.map((d) => [d.id, d]));
+  })(),
+  new Promise((ok) => setTimeout(() => ok(null), 5000)),
+]).catch((err) => { console.warn('dongles', err); return null; });
+cfg.dongles = cfg.dongles && typeof cfg.dongles === 'object' ? cfg.dongles : {};
+cfg.fx = Array.isArray(cfg.fx) ? cfg.fx : [];
+const qsFx = new URLSearchParams(location.search).get('fx');
+if (qsFx != null) cfg.fx = qsFx.split(',').filter(Boolean);
+for (const [part] of DG_PARTS) {
+  const q = new URLSearchParams(location.search).get('dg-' + part);
+  if (q != null) cfg.dongles[part] = q;
+}
+
 const hands = globalThis.InvisibleHands.create({
   app: 'nematone',
   name: 'Nematone',
@@ -218,6 +249,7 @@ const hands = globalThis.InvisibleHands.create({
     { id: 'visitor', label: 'Visitor: fungus or isopod', kind: 'trig', get: () => 0, set: trig(visitorNow) },
     { id: 'follow', label: 'Follow the next worm', kind: 'trig', get: () => 0, set: trig(followNext) },
     { id: 'moveOn', label: 'Next home (in the wild)', kind: 'trig', get: () => 0, set: trig(() => moveOnNow()) },
+    ...(DG ? Object.values(DG).flatMap((d) => d.handsParams()) : []),
   ],
   outs: Object.keys(outs).map((id) => ({
     id, get: () => outs[id],
@@ -623,6 +655,54 @@ for (const l of LAYERS) {
 slider('Echo', audio.echo, (v) => audio.setEcho(v), 'echo', 1);
 slider('Space', audio.space, (v) => audio.setSpace(v), 'space', 1);
 
+// ---- Dongles: which part an instrument plays, and the effect chain on the whole plate ----------
+let fxChain = null;
+if (!DG) {
+  $('#dg-sec').hidden = true;
+} else {
+  const voices = $('#dg-voices'), knobsBox = $('#dg-knobs'), panels = {};
+  const used = () => new Set(Object.values(cfg.dongles));
+  const drawKnobs = () => {
+    knobsBox.textContent = '';
+    for (const [part, label] of DG_PARTS) {
+      const id = cfg.dongles[part];
+      if (!id || !DG[id]) continue;
+      const det = document.createElement('details');
+      const sum = document.createElement('summary'); sum.textContent = `${DG[id].name} (${label.toLowerCase()})`;
+      if (!panels[id]) panels[id] = InvisibleDongles.panel(DG[id], { hands });
+      det.append(sum, panels[id]); knobsBox.append(det);
+    }
+  };
+  const sels = {};
+  const assign = (part, id) => {
+    if (id && DG[id]) {
+      for (const [p] of DG_PARTS) if (p !== part && cfg.dongles[p] === id) { delete cfg.dongles[p]; audio.setDongle(p, null); sels[p].value = ''; }
+      cfg.dongles[part] = id;
+    } else delete cfg.dongles[part];
+    audio.setDongle(part, id && DG[id] ? DG[id] : null);
+    drawKnobs(); save();
+  };
+  for (const [part, label] of DG_PARTS) {
+    const row = document.createElement('label'); row.className = 'row';
+    const name = document.createElement('span'); name.textContent = label;
+    const sel = document.createElement('select'); sel.setAttribute('aria-label', label + ' played by');
+    sel.append(new Option('Its own sound', ''));
+    for (const [id] of DG_INSTRUMENTS) if (DG[id]) sel.append(new Option(DG[id].name, id));
+    sel.value = DG[cfg.dongles[part]] ? cfg.dongles[part] : '';
+    sel.addEventListener('change', () => assign(part, sel.value));
+    sels[part] = sel; row.append(name, sel); voices.append(row);
+  }
+  // restore saved choices (the engines load when sound starts)
+  for (const [part] of DG_PARTS) { const id = cfg.dongles[part]; if (DG[id] && DG_INSTRUMENTS.some(([i]) => i === id)) audio.setDongle(part, DG[id]); else delete cfg.dongles[part]; }
+  drawKnobs();
+  fxChain = InvisibleDongles.chain({
+    dongles: DG_EFFECTS.map(([id]) => DG[id]).filter(Boolean), order: cfg.fx, empty: 'pass', hands,
+    label: 'Effects on the whole plate', onchange: (o) => { cfg.fx = o; save(); },
+  });
+  $('#dg-chain').append(fxChain.el);
+}
+audio.onStart = (a) => { if (fxChain) fxChain.connect(a.ctx, a.post, a.ctx.destination); else a.post.connect(a.ctx.destination); };
+
 const moodSeg = $('#mood-seg');
 for (const [id, m] of Object.entries(MOODS)) {
   const b = document.createElement('button');
@@ -738,5 +818,5 @@ paintHint();
 updateCounts();
 
 // handle for poking at the plate from the console
-window.nematone = { sim, audio, view, cfg, setWorld, hands, outs, reseed: seed, get view3() { return view3; } };
+window.nematone = { sim, audio, view, cfg, setWorld, hands, outs, reseed: seed, dongles: DG, get fx() { return fxChain; }, get view3() { return view3; } };
 if (cfg.world === 'fruit') setWorld('fruit').then(seed);
